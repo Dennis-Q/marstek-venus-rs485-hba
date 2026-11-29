@@ -27,6 +27,8 @@ This document covers HBA-specific changes only.
 
 ### Fixed
 
+- **Planned view: the car's Departure (hour) no longer changes by a scroll on a phone.** It shows the hour; tap it
+  to change it in a dialog (a scroll over the slider had set the departure to 00:00).
 - **No false "battery not responding" right after a power-group leader change.** When a group hands the lead
   to another battery, the old leader's max discharge (or charge) power drops to its follower share, e.g.
   2500 → 1100 W, and the battery gives that while its command may still be higher for a minute or two. The

@@ -3111,7 +3111,10 @@ views:
                 name: Active car
               - entity: sensor.ev_car_info
                 name: Car SoC now
-              - entity: input_number.ev_window_charging_end_hour
+              # Shown as a value, not a slider: tap opens the slider in a dialog. Prod 2026-11-29 05:58: a scroll
+              # on the phone app dragged the row's slider to 0 (departure midnight, Not leaving back to Auto).
+              - type: simple-entity
+                entity: input_number.ev_window_charging_end_hour
                 name: Departure (hour)
               - entity: input_number.hba_strategy_planned_car_minimum
                 name: Minimum by departure
