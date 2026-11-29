@@ -149,11 +149,15 @@ For full details see [Running HBA alongside HBC](#running-hba-alongside-hbc) bel
 
 **Optional**
 
-- **Solar forecast integration** — for the solar forecast charge goal. Requires a
-  forecast integration that exposes estimated energy for today and tomorrow (in kWh).
-  Tested with Solcast PV Forecast; any integration providing equivalent sensors works.
-  Entity IDs are configurable in Advanced Settings. When not configured, forecast is
-  treated as 0 kWh and the charge goal charges the full battery capacity from the grid.
+- **Solar forecast integration** — for the solar forecast charge goal, the Planned strategy and
+  Solar-aware. The charge goal only needs sensors with the estimated energy for today and
+  tomorrow (in kWh), so any forecast integration with such sensors works there. **Planned and
+  Solar-aware need [Solcast PV Forecast](https://github.com/BJReplay/ha-solcast-solar)**: they
+  read its half-hourly `detailedForecast` attribute, which other integrations (Forecast.Solar,
+  Open-Meteo Solar Forecast) do not provide in that form. An integration that only feeds the
+  Energy dashboard is not enough: templates cannot read that forecast. Entity IDs are
+  configurable in Advanced Settings. When not configured, forecast is treated as 0 kWh and the
+  charge goal charges the full battery capacity from the grid.
 - **Energy price integration** — for the Dynamic pricing strategy. Currently
   **[Frank Energie](https://github.com/HiDiHo01/home-assistant-frank_energie) only**;
   other providers are planned. No HACS Cheapest Energy Hours needed. See

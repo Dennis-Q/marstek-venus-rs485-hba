@@ -27,6 +27,8 @@ This document covers HBA-specific changes only.
 
 ### Fixed
 
+- **README: which solar forecast integrations work.** The charge goal works with any kWh forecast sensors; Planned
+  and Solar-aware need Solcast (its half-hourly `detailedForecast`). The README said any integration works.
 - **Planned view: the car's Departure (hour) no longer changes by a scroll on a phone.** It shows the hour; tap it
   to change it in a dialog (a scroll over the slider had set the departure to 00:00).
 - **No false "battery not responding" right after a power-group leader change.** When a group hands the lead
