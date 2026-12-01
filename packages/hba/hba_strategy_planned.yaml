@@ -108,6 +108,8 @@
 #              start of slot t). slope = what a stored kWh is worth there.
 #   wear   wear cost per kWh discharged     msp    minimum profit per kWh sold (not a real cost)
 #   endv   value of a kWh left at the end   eps, tie   tiny tie-breakers between equal options
+#   late, pen   waiting cost of grid charging per kWh per hour / in this slot (not a real cost)
+#   bms_kw the average charge power the BMS allows over a slot from the planned energy (AC kW)
 # Namespaces: ns_p power limits · ns_in inputs · car the car's grid hours and totals · cs sun into
 #   the car · bt battery to car · fw forward pass (running totals, fw.out = the plan rows) ·
 #   sc Self-consumption only, for the expected gain · b_over grid car hours the batteries replace
@@ -118,7 +120,7 @@
 #   runner-up, how much worse, where it would end · part a partial target · pw power in W (Charge:
 #   whole batteries; Car: house + car) · ev, ev_lim grid car hour · bev kWh from the batteries into
 #   the car · ev_sun kWh of sun into the car · then strategy after an early-finished Charge / Sell ·
-#   du [d, u] when a slot has both
+#   du [d, u] when a slot has both · ckw (Charge) bms_kw of the slot
 
 template:
   # ── EV assist ─────────────────────────────────────────────────────────────────
@@ -1131,6 +1133,14 @@ template:
                   'Charge': 0.0005, 'Sell': 0.0005, 'Car': 0.0005} -%}
               {%- set eps_dark = {'Self-consumption': 0, 'Full stop': 0.0001, 'Zero import': 0.0002,
                   'Charge PV': 0.0003, 'Charge': 0.0005, 'Sell': 0.0005, 'Car': 0.0005} -%}
+              {#- Waiting cost of grid charging (user 2026-12-01): 0.15 ct per kWh charged from the grid for
+                  every hour after now, in the choice only (not in the plan's cost). Why: prod plan 12-01 for the
+                  night of 12-02 spread the Charge over 00-04 h at 0.338-0.342 (equal on paper) and stopped
+                  after 20 min in 01 h, so the last kWh fell in the hours where cold cells above 70 % SoC take
+                  only 15 A / 10 A. Charging early leaves time to catch up if the BMS is slower than planned and
+                  warms the cells sooner; a later hour now has to be cheaper by 0.15 ct per hour of waiting
+                  (3 h: 0.45 ct). Only grid energy into the battery (Charge above the sun) pays it. -#}
+              {%- set late = 0.0015 -%}
               {%- if marks | length == 0 -%}
                 {{ {'plan': [], 'status': 'No price data', 'made': now().isoformat(), 'reason': replan,
                     'eta': (eta * 100) | round(1)} | tojson }}
@@ -1674,6 +1684,7 @@ template:
                     {%- set bc = sl.bc if 'bc' in sl else 0 -%}
                     {%- set bv = sl.bv if 'bc' in sl else 0 -%}
                     {%- set ep = eps if sl.up else eps_dark -%}
+                    {%- set pen = late * ([sl.ts - now_ts, 0] | max) / 3600 -%}
                     {#- No sun to store (u = 0): Charge PV costs the same as Full stop and Self-consumption the same
                         as Zero import, apart from the tie-breaker. Only the lowest cost counts here, so the twin
                         with the higher tie-breaker is left out (the forward pass still weighs all of them). -#}
@@ -1684,8 +1695,9 @@ template:
                     {#- Partial Charge / Sell targets (j = a level in between): the cost is a straight line in j
                         plus the value table at j, so per slot one list per direction (wl.c, wl.s) and the best
                         target of a level is the lowest entry of a slice of it (one min instead of a loop over j).
-                        Charge in between: ch = (j x dE - E) / ec > u, so all of net = d - u + ch is imported:
-                          v = (d - u - E / ec) x b + eps + [V[j] + j x dE x b / ec]
+                        Charge in between: ch = (j x dE - E) / ec > u, so all of net = d - u + ch is imported,
+                        and ch - u pays the waiting cost (pen = late x hours from now):
+                          v = (d - u - E / ec) x b - (u + E / ec) x pen + eps + [V[j] + j x dE x (b + pen) / ec]
                         Sell in between: dis = (E - j x dE) x ed > d, so dis - d + u is exported, the sun exported
                         is u, nothing is imported:
                           v = -(E x ed + u - d) x s - sun into the car + wear x E x ed + msp x (E x ed - d) + eps
@@ -1693,7 +1705,7 @@ template:
                         Car in between keeps the loop (its 0.7 kWh minimum is an exact threshold per j). -#}
                     {%- set wl = namespace(c=[], s=[]) -%}
                     {%- for k in range(K) -%}
-                      {%- set wl.c = wl.c + [ns.V[k] + k * dE * sl.b / ec] -%}
+                      {%- set wl.c = wl.c + [ns.V[k] + k * dE * (sl.b + pen) / ec] -%}
                       {%- set wl.s = wl.s + [ns.V[k] + k * dE * ed * (sl.s - wear - msp)] -%}
                     {%- endfor -%}
                     {%- set cs_u = (([u, cs_k] | min) * cg if u >= ck else 0) -%}
@@ -1746,6 +1758,7 @@ template:
                                 battery energy into the car (bk), at its value (bv)
                                 wear per kWh discharged
                                 minimum sell profit on what the batteries export
+                                waiting cost of grid charging (pen, see late)
                                 tie-breaker
                                 the value table at E2 = the cost of all later slots from there -#}
                           {%- set v = ([net, 0] | max) * sl.b
@@ -1754,6 +1767,7 @@ template:
                               - bk * bv
                               + wear * dis
                               + msp * ([dis - d - bk, 0] | max)
+                              + pen * ([ch - u, 0] | max)
                               + ep[a]
                               + ns.V[i] * (1 - f) + ns.V[i + 1] * f -%}
                           {#- Car only with at least 0.7 kWh per hour into the car (1e9 = never chosen): the
@@ -1767,7 +1781,10 @@ template:
                           {%- endif -%}
                         {%- endfor -%}
                         {%- if js and a == 'Charge' -%}
-                          {%- set v = (d - u - E / ec) * sl.b + ep[a] + (wl.c[js[0]:js[-1] + 1] | min) -%}
+                          {%- set v = (d - u - E / ec) * sl.b
+                              - (u + E / ec) * pen
+                              + ep[a]
+                              + (wl.c[js[0]:js[-1] + 1] | min) -%}
                           {%- if v < best.v -%}
                             {%- set best.v = v -%}
                           {%- endif -%}
@@ -1805,6 +1822,9 @@ template:
                     {%- set hk = sl.pk ~ '@' ~ (sl.h if t == 0 else step / 3600) -%}
                     {%- set cc = [sl.pc * sl.h, reach.c[hk][kE]] | min -%}
                     {%- set cd = [sl.pd * sl.h, reach.d[hk][kE]] | min -%}
+                    {%- set pen = late * ([sl.ts - now_ts, 0] | max) / 3600 -%}
+                    {#- bms_kw = the average charge power the BMS allows over this slot from here (AC kW) -#}
+                    {%- set bms_kw = cc / ([sl.h, 0.01] | max) -%}
                     {%- set ck = sl.ck if 'cs' in sl else 1e9 -%}
                     {%- set cs_k = sl.cs if 'cs' in sl else 0 -%}
                     {%- set cg = (sl.cv - sl.s) if 'cs' in sl else 0 -%}
@@ -1871,7 +1891,7 @@ template:
                         {%- set sx = [[-net, u - ch] | min, 0] | max -%}
                         {%- set to_car = ([sx, cs_k] | min) if sx >= ck else 0 -%}
                         {#- imm = the cost in this slot alone (the same terms as in the backward pass); v adds the
-                            minimum sell profit, the tie-breaker and the value table at E2 -#}
+                            minimum sell profit, the waiting cost, the tie-breaker and the value table at E2 -#}
                         {%- set imm = ([net, 0] | max) * sl.b
                             - ([-net, 0] | max) * sl.s
                             - to_car * cg
@@ -1879,6 +1899,7 @@ template:
                             + wear * dis -%}
                         {%- set v = imm
                             + msp * ([dis - d - bk, 0] | max)
+                            + pen * ([ch - u, 0] | max)
                             + tie[a]
                             + V[i] * (1 - f) + V[i + 1] * f -%}
                         {%- set v = v if a != 'Car' or bk >= 0.7 * sl.h - 0.01 else 1e9 -%}
@@ -1956,7 +1977,10 @@ template:
                               * ([ns_p.max_c, 500] | max),
                             sl.pc * 1000
                           ] | min) / 1000 -%}
-                      {%- set fr = ([1 - (([best.E2 - E, 0] | max) / ec / ([pw_kw, 0.05] | max))
+                      {#- The Charge runs at pw or at what the BMS allows, whichever is lower (cold cells above
+                          70 % SoC: 15 A / 10 A, prod plan 12-01 showed "Full stop from ~03:40" for a Charge
+                          that needed the whole hour) -#}
+                      {%- set fr = ([1 - (([best.E2 - E, 0] | max) / ec / ([[pw_kw, bms_kw] | min, 0.05] | max))
                                         / ([sl.h, 0.01] | max), 0] | max)
                           if best.a == 'Charge' else 0.5 -%}
                       {%- if fr > 0.05 -%}
@@ -2048,7 +2072,7 @@ template:
                       {%- set need_w = ([best.E2 - E, 0] | max) / ec / ([sl.h, 0.01] | max) * 1100 -%}
                       {%- set rw = rw | combine({'pw': (
                           [([(need_w / bat_w) | round(0, 'ceil'), 1] | max) * bat_w, sl.pc * 1000] | min
-                          ) | round(0) | int}) -%}
+                          ) | round(0) | int, 'ckw': bms_kw | round(2)}) -%}
                     {%- endif -%}
                     {%- if 'ev' in sl -%}
                       {%- set rw = rw | combine({'ev': sl.ev | round(1), 'ev_lim': sl.ev_lim}) -%}
@@ -2391,13 +2415,13 @@ template:
                 {%- set ns_d.rows = ns_d.rows + [[
                     x.ts, x.a, x.e0, x.e1, x.b, x.s, x.sun, x.load, x.c, x.alt, x.adv, x.alt_e1, x.part,
                     x.get('pw'), x.get('ev'), x.get('du'), x.r, x.get('then'), x.get('ev_lim'), x.get('ev_sun'),
-                    x.get('bev'), x.get('bal')]] -%}
+                    x.get('bev'), x.get('bal'), x.get('ckw')]] -%}
               {%- endfor -%}
               {%- set d = {'made': r.made, 'reason': r.reason, 'status': r.status, 'e_now': e_now, 'drift': drift,
                            'ledger': ledger if ledger is mapping else (ledger | from_json), 'summary': r.get('summary'),
                            'fields': ['ts', 'a', 'e0', 'e1', 'b', 's', 'sun', 'load', 'c', 'alt', 'adv',
                                       'alt_e1', 'part', 'pw', 'ev', 'du', 'r', 'then', 'ev_lim', 'ev_sun', 'bev',
-                                      'bal'],
+                                      'bal', 'ckw'],
                            'rows': ns_d.rows} -%}
               {#- Safety: stay under the recorder's 16 kB (48 slots ~ 6.5 kB, 96 ~ 12 kB): else the first
                   rows that fit, 'cut' = how many the plan had -#}

@@ -59,6 +59,13 @@ This document covers HBA-specific changes only.
 
 ### Changed
 
+- **Planned charges from the grid as early as it pays.** Each hour of waiting now counts as 0.15 ct per kWh, so a later
+  hour has to be really cheaper (3 hours: 0.45 ct) to get the charge. Before, hours that cost the same got the charge in
+  any order, and a night could stop after 20 minutes while the last kWh were left for the hours where cold cells near
+  full charge slowly. Charging early leaves time to catch up and warms the cells sooner. The waiting
+  cost only steers the choice: the plan's cost and the savings stay at the real prices.
+- **Planned view: "↳ Full stop from ~HH:MM" after a Charge counts with the power the BMS allows** (cold cells above
+  ~70 % SoC: 15 A / 10 A), so a Charge that needs the whole hour no longer shows an early stop.
 - **Planned car hours on Auto: no more switching between Car first and Balance.** Balance is used from
   5 cents cheaper (was 2), and once chosen it stays until Car first is 5 cents cheaper. On a night with flat
   prices the two are a few cents apart, and Auto switched between them at almost every new plan, also while

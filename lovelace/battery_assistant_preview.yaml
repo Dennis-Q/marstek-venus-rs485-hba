@@ -2646,12 +2646,13 @@ views:
                   plan's best hold strategy for the rest of the slot (row 'then'). Charge runs at the row's
                   power (pw, whole batteries); Sell is spread over the slot but never below the minimum
                   start power, and covers the whole house, so only a small Sell ends early. -#}
+              {#- Charge: at pw or the power the BMS allows (ckw, cold cells near full), whichever is lower -#}
               {%- set t0 = [r.ts, (as_timestamp(made, 0) | int) if now and made else 0] | max %}
               {%- set t_end = [plan[i + 1].ts if i + 1 < plan | length else r.ts + slot_s, r.ts + slot_s] | min %}
               {%- set rem_h = [(t_end - t0) / 3600, 0.05] | max %}
               {%- set dur_h = none %}
               {%- if r.a == 'Charge' and r.get('pw') and r.e1 > r.e0 + 0.05 %}
-                {%- set dur_h = (r.e1 - r.e0) / eh / (r.pw / 1000) %}
+                {%- set dur_h = (r.e1 - r.e0) / eh / ([r.pw / 1000, r.get('ckw') or 99] | min) %}
               {%- elif r.a == 'Sell' and r.e1 < r.e0 - 0.05 %}
                 {%- set ac = (r.e0 - r.e1) * eh %}
                 {%- set dur_h = ac / [ac / rem_h, min_kw, (r.load or 0) / ([(t_end - r.ts) / 3600, 0.05] | max)] | max %}
