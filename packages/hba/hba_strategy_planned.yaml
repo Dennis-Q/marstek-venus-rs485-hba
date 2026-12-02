@@ -109,6 +109,8 @@
 #   wear   wear cost per kWh discharged     msp    minimum profit per kWh sold (not a real cost)
 #   endv   value of a kWh left at the end   eps, tie   tiny tie-breakers between equal options
 #   late, pen   waiting cost of grid charging per kWh per hour / in this slot (not a real cost)
+#   cw     wear on what the battery gives the house (Self-consumption / Zero import), left out of
+#          the choice (not out of the plan's cost)
 #   bms_kw the average charge power the BMS allows over a slot from the planned energy (AC kW)
 # Namespaces: ns_p power limits · ns_in inputs · car the car's grid hours and totals · cs sun into
 #   the car · bt battery to car · fw forward pass (running totals, fw.out = the plan rows) ·
@@ -1110,6 +1112,14 @@ template:
               {%- set pc = ns_p.lc | max -%}
               {%- set pd = ns_p.ld | max -%}
               {%- set wear = states('input_number.hba_strategy_planned_wear_cost') | float(0) -%}
+              {#- Covering the house at break-even (user 2026-12-02): in the choice, wear does not count on
+                  what the battery gives the house (cw, per option below), so Zero import / Self-consumption
+                  wins over Full stop as soon as a stored kWh saves more than it is worth later. Why: prod
+                  12-02 17-20 h at buy 0.500-0.509 planned Full stop with wear 0.01, while covering gained
+                  ~1 ct/kWh before wear; Zero import also covers what the house uses above the forecast.
+                  Measured 12-02: the batteries run at 91-92 % (DC to AC) at evening house loads against
+                  92.2 % at Sell power, so the house cover costs no extra efficiency (night ~400-500 W:
+                  90.3 %). The plan's cost (imm) keeps the full wear. -#}
               {%- set rmin = [states('input_number.hba_strategy_planned_reserve') | float(0), emax] | min -%}
               {%- set margin = states('input_number.hba_strategy_planned_house_margin') | float(0) / 100 -%}
               {%- set deduct = states('input_number.hba_strategy_planned_sell_deduction') | float(0) -%}
@@ -1749,6 +1759,7 @@ template:
                           {%- set i = [x | int, K - 2] | min -%}
                           {%- set f = x - i -%}
                           {%- set sx = [[-net, u - ch] | min, 0] | max -%}
+                          {%- set cw = wear * ([dis, d] | min) if a in ['Self-consumption', 'Zero import'] else 0 -%}
                           {#- E2 = where this option ends; x = that as a level number, between level i and i + 1
                               (f = how far towards i + 1). sx = sun exported.
                               v = the cost of the option, one term per line:
@@ -1757,6 +1768,7 @@ template:
                                 what the exported sun is worth more in the car (cs)
                                 battery energy into the car (bk), at its value (bv)
                                 wear per kWh discharged
+                                minus that wear on what goes to the house (cw, see wear)
                                 minimum sell profit on what the batteries export
                                 waiting cost of grid charging (pen, see late)
                                 tie-breaker
@@ -1766,6 +1778,7 @@ template:
                               - (([sx, cs_k] | min) * cg if sx >= ck else 0)
                               - bk * bv
                               + wear * dis
+                              - cw
                               + msp * ([dis - d - bk, 0] | max)
                               + pen * ([ch - u, 0] | max)
                               + ep[a]
@@ -1889,15 +1902,18 @@ template:
                         {%- set i = [x | int, K - 2] | min -%}
                         {%- set f = x - i -%}
                         {%- set sx = [[-net, u - ch] | min, 0] | max -%}
+                        {%- set cw = wear * ([dis, d] | min) if a in ['Self-consumption', 'Zero import'] else 0 -%}
                         {%- set to_car = ([sx, cs_k] | min) if sx >= ck else 0 -%}
-                        {#- imm = the cost in this slot alone (the same terms as in the backward pass); v adds the
-                            minimum sell profit, the waiting cost, the tie-breaker and the value table at E2 -#}
+                        {#- imm = the cost in this slot alone (the same terms as in the backward pass); v takes off
+                            the wear on the house cover (cw) and adds the minimum sell profit, the waiting cost,
+                            the tie-breaker and the value table at E2 -#}
                         {%- set imm = ([net, 0] | max) * sl.b
                             - ([-net, 0] | max) * sl.s
                             - to_car * cg
                             - bk * bv
                             + wear * dis -%}
                         {%- set v = imm
+                            - cw
                             + msp * ([dis - d - bk, 0] | max)
                             + pen * ([ch - u, 0] | max)
                             + tie[a]
@@ -1999,10 +2015,10 @@ template:
                           {%- set i = [x | int, K - 2] | min -%}
                           {%- set f = x - i -%}
                           {%- set sx = [[-net, u * fr - ch] | min, 0] | max -%}
+                          {#- No wear here: a house strategy only discharges for the house (cw, see wear) -#}
                           {%- set v = ([net, 0] | max) * sl.b
                               - ([-net, 0] | max) * sl.s
                               - (([sx, cs_k * fr] | min) * cg if sx >= ck * fr else 0)
-                              + wear * dis
                               + tie[a]
                               + V[i] * (1 - f) + V[i + 1] * f -%}
                           {%- if v < th.v -%}

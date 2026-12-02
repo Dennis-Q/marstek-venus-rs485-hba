@@ -538,7 +538,8 @@ input_number:
     unit_of_measurement: "%"
     icon: mdi:battery-sync-outline
   # An extra cost per kWh the batteries discharge, so the plan only cycles them when the price
-  # difference is worth the wear.
+  # difference is worth the wear. Not counted against covering the house (Zero import /
+  # Self-consumption) in the choice (user 2026-12-02, hba_strategy_planned.yaml "cw").
   hba_strategy_planned_wear_cost:
     name: "Planned: wear cost per kWh cycled"
     min: 0

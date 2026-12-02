@@ -550,7 +550,7 @@ charge at night → sell tomorrow morning".
 - **Power limit log** (any strategy): a line *HBA Limits* when the batteries start or stop running at the
   main fuse, car first, Balance or BMS limit (the Overview's "limited" line), with what they can do and,
   with Planned in a Charge / Sell / Car hour, the power the plan counted on.
-- Settings: wear cost per kWh (default 0), a reserve for unexpected loads, a separate sell-price
+- Settings: wear cost per kWh (default 0; counts on Sell / Charge cycles, not against covering the house), a reserve for unexpected loads, a separate sell-price
   sensor + deduction, a minimum advantage of selling (only sell from the battery when it beats keeping
   the energy by at least this much per kWh), and switches to leave out grid charging, Sell or Zero import.
 - **Prices:** buy = your supplier's all-in price (market + purchase fee + energy tax + VAT). Under net

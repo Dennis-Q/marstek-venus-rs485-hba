@@ -59,6 +59,13 @@ This document covers HBA-specific changes only.
 
 ### Changed
 
+- **Planned: the battery covers the house at break-even.** In the choice between Full stop and Zero import /
+  Self-consumption, the wear cost no longer counts on what the battery gives the house, so the battery covers the
+  house as soon as a stored kWh saves more than it is worth later. Zero import also covers what the house uses
+  above the forecast. The plan's cost still includes the wear. Example (prod, wear 0.01): an evening at 0.50 buy
+  with a night refill at 0.39 was Full stop, now Zero import. Measured: the batteries are as efficient at evening
+  house loads (91-92 %) as at Sell power (92 %).
+
 - **Planned charges from the grid as early as it pays.** Each hour of waiting now counts as 0.15 ct per kWh, so a later
   hour has to be really cheaper (3 hours: 0.45 ct) to get the charge. Before, hours that cost the same got the charge in
   any order, and a night could stop after 20 minutes while the last kWh were left for the hours where cold cells near
