@@ -27,6 +27,11 @@ This document covers HBA-specific changes only.
 
 ### Fixed
 
+- **No more "Received invalid sensor state: unknown" errors on HA 2026.12.** The battery files' cell voltage delta,
+  lifetime / monthly round-trip efficiency and remaining capacity sensors wrote the text "unknown" when there was
+  nothing to calculate (at a start, or a battery that never charged); HA 2026.12 logs an ERROR for that on a sensor
+  with a unit. They now report no value, which shows as unknown as before. Replace your battery files to get it.
+
 - **README: which solar forecast integrations work.** The charge goal works with any kWh forecast sensors; Planned
   and Solar-aware need Solcast (its half-hourly `detailedForecast`). The README said any integration works.
 - **Planned view: the car's Departure (hour) no longer changes by a scroll on a phone.** It shows the hour; tap it
