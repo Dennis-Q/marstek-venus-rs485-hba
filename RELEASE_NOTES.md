@@ -27,6 +27,12 @@ This document covers HBA-specific changes only.
 
 ### Fixed
 
+- **Insights → Limits now names the BMS when the BMS share set a battery's limit.** With *Share BMS shortfall in
+  power groups* on, a battery the BMS slows down (cold cells, near full) was sometimes shown as limited by its
+  power group, although the group was far below its max: the limit the group wrote is the BMS power, and the
+  battery voltage moving a few watts decided which name the row got. It now says BMS; Power group only when the
+  group's own split is lower.
+
 - **No more "Received invalid sensor state: unknown" errors on HA 2026.12.** The battery files' cell voltage delta,
   lifetime / monthly round-trip efficiency and remaining capacity sensors wrote the text "unknown" when there was
   nothing to calculate (at a start, or a battery that never charged); HA 2026.12 logs an ERROR for that on a sensor

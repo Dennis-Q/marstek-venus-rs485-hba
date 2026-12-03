@@ -3711,6 +3711,14 @@ template:
                 {%- set grp = states('input_select.hba_marstek_m' ~ bat ~ '_power_group') -%}
                 {%- set reg_r = ('Power group ' ~ grp) if grp in ['A', 'B', 'C'] and (own <= 0 or reg < own - 1)
                                 else ('Own limit' if own > 0 else 'Battery setting') -%}
+                {#- The BMS share wrote the BMS power (level A x voltage when it settled) as this register:
+                    the BMS is the limit, not the group's split. Else the live BMS x voltage drifting a few W
+                    above or below the written value named a different reason per battery (user 2026-12-03:
+                    four batteries at 10 A near full, two "BMS" and two "Power group" at ~1 kW per group) -#}
+                {%- set bms_sh = state_attr('sensor.hba_power_limits', 'bms_' ~ dir) -%}
+                {%- set bms_sh = bms_sh[k] if bms_sh is mapping and k in bms_sh else none -%}
+                {%- set reg_r = 'BMS' if reg_r.startswith('Power group') and bms_sh is sequence
+                                and bms_sh | length == 2 and reg >= (bms_sh[1] | int(0)) - 1 else reg_r -%}
                 {#- best = the most this battery can do now (W) and the tightest limit. First the cases
                     where it can do nothing at all, then the lowest of its limits -#}
                 {%- set best = namespace(w=nominal, r='None') -%}
