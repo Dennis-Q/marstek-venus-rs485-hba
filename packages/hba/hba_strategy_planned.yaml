@@ -3286,9 +3286,20 @@ automation:
                     and ns_d.d[0].startswith('latest plug-in time ') -%}
                 {%- set why = ns_d.d[0].split(', ')[0] if lp_only else why -%}
                 {%- set ns_d.d = ['car not plugged in'] if lp_only else ns_d.d -%}
+                {#- "no change" said more than was checked: only the running and next hour are compared, so a
+                    change in later hours read as none (prod 2026-12-05 23:20: car Normal 80 → 100 added
+                    10.5 kWh car at 04:00 and 0.8 at 06:00, logged "no change"; user 2026-12-06, minimal
+                    version). The plan's car energy (summary car kwh) is named when it moves by 0.5 kWh or
+                    more; 0.5 so small re-estimates stay out. -#}
+                {%- set ck0 = ((o.get('summary') or {}).get('car') or {}).get('kwh') -%}
+                {%- set ck1 = ((n.get('summary') or {}).get('car') or {}).get('kwh') -%}
+                {%- set car_txt = (', car ' ~ '%.1f' | format(ck0) ~ ' → ' ~ '%.1f' | format(ck1) ~ ' kWh')
+                    if ck0 is number and ck1 is number and (ck1 - ck0) | abs >= 0.5
+                    else '' -%}
                 {{ 'Re-plan, ' ~ why ~ (' (' ~ ns_d.d | join(', ') ~ ')' if ns_d.d | length > 0 else '') ~ ': '
                    ~ ((ns.parts | join('; ') if ns.parts | length > 0 else 'no slot planned')
-                      if ns.changed or o.get('status') != 'OK' else 'no change') }}
+                      if ns.changed or o.get('status') != 'OK' else 'now and next hour unchanged')
+                   ~ car_txt }}
               {%- endif -%}
             {%- endif -%}
       - condition: template

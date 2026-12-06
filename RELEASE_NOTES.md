@@ -27,6 +27,10 @@ This document covers HBA-specific changes only.
 
 ### Fixed
 
+- **Decision log: "no change" no longer hides a car change in later hours.** Only the running and next hour
+  are compared, so a re-plan that added car charging for the night was logged as "no change". The line now
+  ends with "now and next hour unchanged", and when the plan's car energy moves by 0.5 kWh or more it adds
+  e.g. "car 0.0 → 11.3 kWh".
 - **Insights → Limits now names the BMS when the BMS share set a battery's limit.** With *Share BMS shortfall in
   power groups* on, a battery the BMS slows down (cold cells, near full) was sometimes shown as limited by its
   power group, although the group was far below its max: the limit the group wrote is the BMS power, and the
