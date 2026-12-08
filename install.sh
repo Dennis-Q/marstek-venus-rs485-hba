@@ -237,19 +237,63 @@ ok "lovelace/battery_assistant_preview.yaml  (preview dashboard, optional)"
 echo ""
 
 # ── HBC coexistence file ──────────────────────────────────────────────────────
-# Overwrite if already present (must stay in sync with core files on update).
-# Ask on fresh install — only needed if HBC / Node-RED is or was installed.
+# Only needed while Home Battery Control (HBC) is or was installed (user 2026-12-08: a
+# production install kept getting it after HBC was removed, with its leftover warnings).
+# HBC found in the places its install guide uses -> install / update without asking:
+#   - packages/house_battery_control.yaml or packages/house_battery_control_config.yaml
+#     (HBC docs/01-getting-started.md: both go in packages/);
+#   - HBC's Node-RED flows: house_battery_control entities in the Node-RED add-on's
+#     flows.json (/addon_configs/a0d7b954_nodered/ now, /config/node-red/ on older add-ons).
+# Not found -> ask, unless packages/hba/.no_hbc exists (written when the answer is no).
+# Removing the file waits until all downloads are in (see "Put the downloaded files in place").
 
 COEX="packages/hba/hba_hbc_coexistence.yaml"
-if [ -f "${CONFIG_DIR}/${COEX}" ]; then
+NO_HBC="packages/hba/.no_hbc"
+COEX_REMOVE=false
+COEX_MARK=false
+COEX_UNMARK=false
+HBC_FOUND=""
+for _f in packages/house_battery_control.yaml packages/house_battery_control_config.yaml; do
+    if [ -f "${CONFIG_DIR}/${_f}" ]; then
+        HBC_FOUND="$_f"
+        break
+    fi
+done
+if [ -z "$HBC_FOUND" ]; then
+    for _f in /addon_configs/a0d7b954_nodered/flows.json "${CONFIG_DIR}/node-red/flows.json"; do
+        if [ -f "$_f" ] && grep -q "house_battery_control" "$_f"; then
+            HBC_FOUND="$_f"
+            break
+        fi
+    done
+fi
+
+if [ -n "$HBC_FOUND" ]; then
     download "$COEX" "${CONFIG_DIR}/${COEX}"
-    ok "${COEX} (updated)"
-    echo ""
+    ok "${COEX}  (HBC found: ${HBC_FOUND})"
+    if [ -f "${CONFIG_DIR}/${NO_HBC}" ]; then COEX_UNMARK=true; fi
+elif [ -f "${CONFIG_DIR}/${NO_HBC}" ]; then
+    if [ -f "${CONFIG_DIR}/${COEX}" ]; then
+        COEX_REMOVE=true
+    else
+        say "HBC coexistence file skipped (${NO_HBC} exists)."
+    fi
+elif [ -f "${CONFIG_DIR}/${COEX}" ]; then
+    say "HBC not found in packages/ or in Node-RED's flows.json."
+    if ask "Remove the HBC coexistence file? (keep it if HBC is installed somewhere else)"; then
+        COEX_REMOVE=true
+        COEX_MARK=true
+    else
+        download "$COEX" "${CONFIG_DIR}/${COEX}"
+        ok "${COEX} (updated)"
+    fi
 elif ask "Install HBC coexistence file? (only needed if you have or previously had Home Battery Control / Node-RED)"; then
     download "$COEX" "${CONFIG_DIR}/${COEX}"
     ok "${COEX}"
-    echo ""
+else
+    COEX_MARK=true
 fi
+echo ""
 
 # ── hba_config.yaml — first install only ─────────────────────────────────────
 # Contains the user's P1 sensor definition. Never overwritten after initial
@@ -313,6 +357,22 @@ fi
 
 install_staged
 ok "${#STAGED[@]} files installed"
+
+# HBC coexistence: the decision made above, now that nothing can stop the install.
+if [ "$COEX_UNMARK" = true ]; then
+    rm -f "${CONFIG_DIR}/${NO_HBC}"
+    say "Removed ${NO_HBC}: HBC is installed again."
+fi
+if [ "$COEX_MARK" = true ]; then
+    : > "${CONFIG_DIR}/${NO_HBC}"
+    say "Wrote ${NO_HBC}: the installer will not ask about HBC again (delete it to be asked)."
+fi
+if [ "$COEX_REMOVE" = true ]; then
+    mv -f "${CONFIG_DIR}/${COEX}" "${CONFIG_DIR}/${COEX}.removed"
+    ok "${COEX} moved to ${COEX}.removed (HA only loads *.yaml)"
+    say "After the restart, remove what shows as 'not provided' in Settings > Entities: search"
+    say "hba_hbc, hba_take_control, hba_yield_to_hbc and conflict_guard."
+fi
 
 # ── Obsolete files — removed on update ───────────────────────────────────────
 # Files a previous HBA version shipped that no longer exist. Left on disk they

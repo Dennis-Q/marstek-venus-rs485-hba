@@ -208,6 +208,8 @@ homeassistant:
 > the Node-RED addon, which is unnecessary overhead if Node-RED is not
 > installed. Include it if you have or previously had HBC
 > (see [Running alongside HBC](#running-hba-alongside-hbc)).
+> The installer handles this: it installs the file when it finds HBC (its package files in `packages/`, or its
+> flows in Node-RED's `flows.json`), asks otherwise, and remembers a "no" in `packages/hba/.no_hbc`.
 
 ### Step 3 — Configure your grid power sensor
 

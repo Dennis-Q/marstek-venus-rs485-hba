@@ -74,6 +74,14 @@ This document covers HBA-specific changes only.
 
 ### Changed
 
+- **The installer decides about the HBC coexistence file by itself.** It installs or updates
+  `hba_hbc_coexistence.yaml` without asking when Home Battery Control is found where HBC's guide puts it:
+  `packages/house_battery_control.yaml` / `house_battery_control_config.yaml`, or HBC entities in the Node-RED
+  add-on's `flows.json`. Not found: it asks; answering no writes `packages/hba/.no_hbc`, so it does not ask again
+  (delete that file to be asked). An installed coexistence file without HBC: it asks whether to remove it and moves
+  it to `hba_hbc_coexistence.yaml.removed`. Before, an installed coexistence file was always updated, also long after
+  HBC was removed. After a removal, delete the `hba_hbc_*`, `hba_take_control`, `hba_yield_to_hbc` and conflict guard
+  entities that show as "not provided".
 - **Planned: the battery covers the house at break-even.** In the choice between Full stop and Zero import /
   Self-consumption, the wear cost no longer counts on what the battery gives the house, so the battery covers the
   house as soon as a stored kWh saves more than it is worth later. Zero import also covers what the house uses
