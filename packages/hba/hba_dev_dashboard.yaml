@@ -1,0 +1,73 @@
+# HBA dev dashboard helpers: dashboard level + help toggle (user 2026-12-09).
+# Used only by the preview dashboard lovelace/hba_dev.yaml (/hba-dev/); not installed by install.sh (copy by hand).
+# Moves into hba_helpers.yaml when that dashboard replaces battery_assistant.yaml.
+#
+# Map:
+#   input_select.hba_dashboard_level      which cards the dashboard shows: Basic / Advanced / Pro / Debug
+#   input_boolean.hba_dashboard_help      long explanations on / off
+#   automation.hba_dashboard_help_auto_off      help off after 30 min
+#   automation.hba_dashboard_debug_auto_off     Debug back to Pro after 1 h
+#
+# Both are shared by every user and device (plain HA has no per-user state), hence the auto-offs: one person
+# reading help or debugging must not leave everyone's dashboard long.
+
+input_select:
+  hba_dashboard_level:
+    name: HBA Dashboard Level
+    options:
+      - Basic
+      - Advanced
+      - Pro
+      - Debug
+    icon: mdi:layers-triple-outline
+
+input_boolean:
+  hba_dashboard_help:
+    name: HBA Dashboard Help
+    icon: mdi:help-circle-outline
+
+automation:
+  - id: hba_dashboard_help_auto_off
+    alias: HBA dashboard help auto off
+    description: >-
+      Help off after 30 minutes. The level and help are shared by all users; Insights mode does the same after
+      15 min. 30 here so reading a few views' explanations is not cut short (user 2026-12-09: auto-off like Insights).
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id: input_boolean.hba_dashboard_help
+        to: "on"
+        for: "00:30:00"
+      # The 'for' timer does not survive a restart: help left on at a restart goes off at the start.
+      - trigger: homeassistant
+        event: start
+    conditions:
+      - condition: state
+        entity_id: input_boolean.hba_dashboard_help
+        state: "on"
+    actions:
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.hba_dashboard_help
+
+  - id: hba_dashboard_debug_auto_off
+    alias: HBA dashboard debug auto off
+    description: Debug falls back to Pro after 1 hour (design 2026-11-07, agreed by the user 2026-12-09).
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id: input_select.hba_dashboard_level
+        to: Debug
+        for: "01:00:00"
+      - trigger: homeassistant
+        event: start
+    conditions:
+      - condition: state
+        entity_id: input_select.hba_dashboard_level
+        state: Debug
+    actions:
+      - action: input_select.select_option
+        target:
+          entity_id: input_select.hba_dashboard_level
+        data:
+          option: Pro

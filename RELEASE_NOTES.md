@@ -13,6 +13,16 @@ This document covers HBA-specific changes only.
 
 ## Unreleased (dev builds report v4.10.1-r29)
 
+### Added
+
+- **Preview: a new dashboard with levels and help** (`lovelace/hba_dev.yaml`, URL `/hba-dev/`; not installed by the
+  installer). A *Level* badge at the top of every view (Basic / Advanced / Pro / Debug) decides which cards show:
+  Basic keeps the everyday settings, Advanced adds the tuning, Pro the diagnostics, Debug the raw data next to the
+  feature (Planned internals, savings sensors; back to Pro after an hour). A *Help* badge switches the long
+  explanations on (off again after 30 minutes); without it you see one short sentence. Plus a *Most used* view.
+  Install by hand: copy the dashboard and `packages/hba/hba_dev_dashboard.yaml` (its two helpers), register the
+  dashboard as `hba-dev` and restart. `battery_assistant.yaml` is unchanged.
+
 ---
 
 ## v4.10.1-r28 — December 2026 — Major
