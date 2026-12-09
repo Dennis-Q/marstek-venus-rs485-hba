@@ -825,7 +825,8 @@ automation:
           message: >-
             {%- set kw = '%.1f' | format(a1 * volt / 1000) -%}
             {%- set was = (' (was ' ~ a0 | round(0) | int ~ ' A)') if a0 >= 0 else '' -%}
-            {%- set cell = states('sensor.marstek_m' ~ bat ~ '_min_cell_temperature') -%}
+            {#- The warmest cell: the BMS picks its table row by it (BMS 115 tables, 2026-11-24) -#}
+            {%- set cell = states('sensor.marstek_m' ~ bat ~ '_max_cell_temperature') -%}
             {%- set soc = states('sensor.marstek_m' ~ bat ~ '_battery_state_of_charge') -%}
             {%- if a1 * volt >= own - 200 -%}
               {{ 'M' ~ bat ~ ' ' ~ dir ~ ' no longer limited by the BMS: ' ~ a1 | round(0) | int ~ ' A, about '
@@ -835,7 +836,7 @@ automation:
                  ~ ('full' if dir == 'charge' else 'empty') ~ ')' ~ was ~ '. SoC ' ~ soc ~ ' %.' }}
             {%- else -%}
               {{ 'M' ~ bat ~ ' ' ~ dir ~ ' limited by the BMS: ' ~ a1 | round(0) | int ~ ' A, about ' ~ kw
-                 ~ ' kW (own limit ' ~ '%.1f' | format(own / 1000) ~ ' kW)' ~ was ~ '. Coldest cell ' ~ cell
+                 ~ ' kW (own limit ' ~ '%.1f' | format(own / 1000) ~ ' kW)' ~ was ~ '. Warmest cell ' ~ cell
                  ~ ' °C, SoC ' ~ soc ~ ' %.' }}
             {%- endif -%}
 
@@ -956,7 +957,8 @@ script:
                         target: { entity_id: input_text.hba_strategy_active_flow }
                         data:
                           value: >-
-                            {{ 'Planned → Car' if p_row | int(0) > 0 else 'Timed EV charge' }} — Grid overflow → Self-consumption
+                            {{ ('Planned → Car' if p_row | int(0) > 0 else 'Timed EV charge')
+                               ~ ' (grid overflow) → Self-consumption' }}
                       - action: script.hba_strategy_self_consumption
                         data: { skip_label: true }
                 default:
@@ -966,7 +968,7 @@ script:
                     target: { entity_id: input_text.hba_strategy_active_flow }
                     data:
                       value: >-
-                        {{ 'Planned → Car from the batteries → Discharge to EV' if p_row | int(0) > 0
+                        {{ 'Planned → Car → Discharge to EV' if p_row | int(0) > 0
                            else 'Timed EV charge → Discharge to EV' }}
                   - action: script.hba_set_batteries
                     data:
@@ -985,7 +987,7 @@ script:
             sequence:
               - action: input_text.set_value
                 target: { entity_id: input_text.hba_strategy_active_flow }
-                data: { value: "EV stop trigger — Peak shave active" }
+                data: { value: "EV charging → Standby / peak shave" }
               - action: script.hba_strategy_standby
                 data: { skip_label: true }
           # Charge PV during EV charge: absorb the solar residual the EV can't take.
@@ -1004,7 +1006,7 @@ script:
           - conditions: "{{ ev_active and ev_policy == 'Charge PV' and ev_saturated }}"
             sequence:
               - action: script.hba_strategy_charge_pv
-                data: { flow_prefix: "During EV charge →" }
+                data: { flow_prefix: "EV charging →" }
           # Charge alongside EV: no override — the normal strategy below decides whether
           # the batteries charge; binary_sensor.hba_ev_charge_alongside makes
           # hba_set_batteries skip discharging and cap charging per phase (EV first).
@@ -1012,7 +1014,7 @@ script:
             sequence:
               - action: input_text.set_value
                 target: { entity_id: input_text.hba_strategy_active_flow }
-                data: { value: "EV stop trigger" }
+                data: { value: "EV charging → Full stop" }
               - action: script.hba_strategy_full_stop
                 data: { skip_label: true }
           - conditions: "{{ strategy == 'Self-consumption' }}"
@@ -2340,7 +2342,10 @@ script:
             - input_select.hba_strategy_planned_car_priority
         data: { option: "Auto" }
       - action: input_text.set_value
-        target: { entity_id: input_text.hba_strategy_planned_sell_price_entity_id }
+        target:
+          entity_id:
+            - input_text.hba_strategy_planned_sell_price_entity_id
+            - input_text.hba_strategy_planned_battery_room_temp_entity_id
         data: { value: "" }
       # House-load profile window (the solar power sensors are wiring and are not reset)
       - action: input_select.select_option
@@ -2383,11 +2388,12 @@ script:
         target: { entity_id: input_number.hba_battery_assist_max_discharge_power }
         data: { value: 0 }
       # ── HBC coexistence ───────────────────────────────────────────────────────
-      # Optional package (hba_hbc_coexistence.yaml): skip when not installed, or
-      # this step fails and aborts the rest of apply_defaults.
-      - if:
-          - "{{ has_value('input_text.hba_hbc_nodered_addon_slug') }}"
-        then:
-          - action: input_text.set_value
-            target: { entity_id: input_text.hba_hbc_nodered_addon_slug }
-            data: { value: "a0d7b954_nodered" }
+      # Commented out 2026-12-09: naming the optional file's entity here gave a Spook repair on
+      # installs without hba_hbc_coexistence.yaml (prod 12-08). That file now falls back to the
+      # standard slug a0d7b954_nodered while the field is empty.
+      # - if:
+      #     - "{{ has_value('input_text.hba_hbc_nodered_addon_slug') }}"
+      #   then:
+      #     - action: input_text.set_value
+      #       target: { entity_id: input_text.hba_hbc_nodered_addon_slug }
+      #       data: { value: "a0d7b954_nodered" }

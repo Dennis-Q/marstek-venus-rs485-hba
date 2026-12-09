@@ -6,7 +6,8 @@
 # continue_on_error: true so they fail gracefully.
 #
 # On the live HBC instance:
-#   1. Run script.hba_apply_defaults to set the Node-RED addon slug.
+#   1. The Node-RED addon slug defaults to a0d7b954_nodered while the text field is empty
+#      (before 2026-12-09 script.hba_apply_defaults filled it in).
 #   2. Use the "Take control" / "Yield to HBC" buttons on the dashboard to
 #      hand off between HBA and Node-RED cleanly.
 #      "Take control" also sets Node-RED boot mode to "manual" so it no longer
@@ -133,7 +134,11 @@ script:
       then enables HBA loop and sets Full control.
     sequence:
       - variables:
-          nr_slug: "{{ states('input_text.hba_hbc_nodered_addon_slug') | trim }}"
+          # Empty field = the standard HAOS slug (apply_defaults no longer sets it, 2026-12-09:
+          # it named this file's entity on installs without it, a Spook repair).
+          nr_slug: >-
+            {% set s = states('input_text.hba_hbc_nodered_addon_slug') | trim %}
+            {{ s if s not in ['', 'unknown', 'unavailable'] else 'a0d7b954_nodered' }}
       - action: persistent_notification.dismiss
         data: { notification_id: hba_hbc_conflict }
       - action: input_boolean.turn_off
@@ -189,7 +194,11 @@ script:
       starts Node-RED, then re-enables HBC native automations.
     sequence:
       - variables:
-          nr_slug: "{{ states('input_text.hba_hbc_nodered_addon_slug') | trim }}"
+          # Empty field = the standard HAOS slug (apply_defaults no longer sets it, 2026-12-09:
+          # it named this file's entity on installs without it, a Spook repair).
+          nr_slug: >-
+            {% set s = states('input_text.hba_hbc_nodered_addon_slug') | trim %}
+            {{ s if s not in ['', 'unknown', 'unavailable'] else 'a0d7b954_nodered' }}
       - action: input_select.select_option
         target: { entity_id: input_select.hba_marstek_master_battery_mode }
         data: { option: "Manual control" }

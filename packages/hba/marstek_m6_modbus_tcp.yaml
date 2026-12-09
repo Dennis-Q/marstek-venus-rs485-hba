@@ -946,6 +946,9 @@ template:
             unknown
           {% endif %}
 
+      # The four sensors below have a unit, so 'no value' is {{ none }} (state unknown), not the text
+      # 'unknown': HA 2026.12 logs an ERROR for a numeric sensor whose state is not a number (dev
+      # 2026-12-02 on 2026.12.0b5, lifetime round trip efficiency at every start / template reload).
       - name: "Marstek m6 Battery Cell Voltage Delta"
         unique_id: marstek_m6_battery_cell_voltage_delta
         icon: mdi:sine-wave
@@ -958,7 +961,7 @@ template:
           {% if max_v not in ['unknown', 'unavailable', ''] and min_v not in ['unknown', 'unavailable', ''] %}
             {{ (((max_v | float) - (min_v | float)) * 1000) | round(0) | int }}
           {% else %}
-            unknown
+            {{ none }}
           {% endif %}
 
       - name: "Marstek m6 Lifetime Round Trip Efficiency"
@@ -975,10 +978,10 @@ template:
             {% if charging > 0 %}
               {{ ((discharging / charging) * 100) | round(2) }}
             {% else %}
-              unknown
+              {{ none }}
             {% endif %}
           {% else %}
-            unknown
+            {{ none }}
           {% endif %}
 
       - name: "Marstek m6 Monthly Round Trip Efficiency"
@@ -998,7 +1001,7 @@ template:
               0
             {% endif %}
           {% else %}
-            unknown
+            {{ none }}
           {% endif %}
 
       - name: "Marstek m6 Battery Remaining Capacity"
@@ -1017,7 +1020,7 @@ template:
             {% set currentbat = (currentsoc / 100 * maxbat) | round(2) %}
             {{ currentbat }}
           {% else %}
-            unknown
+            {{ none }}
           {% endif %}
 
 # ---------------

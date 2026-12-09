@@ -1,4 +1,4 @@
-# Home Battery Assistant (HBA) — v4.10.1-r27
+# Home Battery Assistant (HBA) — v4.10.1-r28
 
 A native Home Assistant replacement for the Node-RED battery control flows in
 [gitcodebob/marstek-venus-rs485-node-red](https://github.com/gitcodebob/marstek-venus-rs485-node-red).
@@ -149,11 +149,15 @@ For full details see [Running HBA alongside HBC](#running-hba-alongside-hbc) bel
 
 **Optional**
 
-- **Solar forecast integration** — for the solar forecast charge goal. Requires a
-  forecast integration that exposes estimated energy for today and tomorrow (in kWh).
-  Tested with Solcast PV Forecast; any integration providing equivalent sensors works.
-  Entity IDs are configurable in Advanced Settings. When not configured, forecast is
-  treated as 0 kWh and the charge goal charges the full battery capacity from the grid.
+- **Solar forecast integration** — for the solar forecast charge goal, the Planned strategy and
+  Solar-aware. The charge goal only needs sensors with the estimated energy for today and
+  tomorrow (in kWh), so any forecast integration with such sensors works there. **Planned and
+  Solar-aware need [Solcast PV Forecast](https://github.com/BJReplay/ha-solcast-solar)**: they
+  read its half-hourly `detailedForecast` attribute, which other integrations (Forecast.Solar,
+  Open-Meteo Solar Forecast) do not provide in that form. An integration that only feeds the
+  Energy dashboard is not enough: templates cannot read that forecast. Entity IDs are
+  configurable in Advanced Settings. When not configured, forecast is treated as 0 kWh and the
+  charge goal charges the full battery capacity from the grid.
 - **Energy price integration** — for the Dynamic pricing strategy. Currently
   **[Frank Energie](https://github.com/HiDiHo01/home-assistant-frank_energie) only**;
   other providers are planned. No HACS Cheapest Energy Hours needed. See
@@ -186,7 +190,7 @@ The script downloads all HBA files, skips files you have already configured (P1 
 
 > **Tip:** The [SSH & Web Terminal add-on](https://github.com/hassio-addons/addon-ssh) gives you a terminal on your HA instance. Run the command above from `/config`.
 
-To install a specific version: `HBA_VERSION=v4.10.1-r27 bash <(curl -fsSL ...)`
+To install a specific version: `HBA_VERSION=v4.10.1-r28 bash <(curl -fsSL ...)`
 
 **Option B — Manual**
 
@@ -204,6 +208,8 @@ homeassistant:
 > the Node-RED addon, which is unnecessary overhead if Node-RED is not
 > installed. Include it if you have or previously had HBC
 > (see [Running alongside HBC](#running-hba-alongside-hbc)).
+> The installer handles this: it installs the file when it finds HBC (its package files in `packages/`, or its
+> flows in Node-RED's `flows.json`), asks otherwise, and remembers a "no" in `packages/hba/.no_hbc`.
 
 ### Step 3 — Configure your grid power sensor
 
@@ -245,7 +251,7 @@ lovelace:
     home-battery-assistant:
       mode: yaml
       title: Home Battery Assistant
-      icon: mdi:battery-charging
+      icon: mdi:home-battery
       filename: lovelace/battery_assistant.yaml
 ```
 
@@ -282,7 +288,7 @@ no manual helper editing required.
 | `hba_strategy_*.yaml` (7 files) | Individual strategy scripts (incl. `hba_strategy_planned.yaml`: the Planned strategy and the house-load profile) | No |
 | `hba_notifications.yaml` | All notifications (each with a dashboard banner and a "resolved" message) | No |
 | `hba_savings.yaml` | Savings sensors (what the batteries saved, in EUR) | No |
-| `hba_labs_presence.yaml` | Labs: presence per floor (off by default) | No |
+| `hba_presence.yaml` | Labs: presence per floor (off by default) | No |
 | `hba_hbc_coexistence.yaml` | HBC coexistence controls | No — skip on clean install without HBC |
 
 All default values for helpers are documented in [DEFAULTS.md](DEFAULTS.md).
@@ -341,9 +347,9 @@ A conflict guard fires automatically if both systems are detected running in Ful
 at the same time — it disables HBA and creates a persistent HA notification so you can
 recover cleanly.
 
-`apply_defaults` sets the Node-RED addon slug to `a0d7b954_nodered` (the standard HAOS
-slug). If your Node-RED addon uses a different slug, update
-`input_text.hba_hbc_nodered_addon_slug` in Advanced Settings.
+The handoff uses the Node-RED addon slug `a0d7b954_nodered` (the standard HAOS slug) while
+`input_text.hba_hbc_nodered_addon_slug` is empty. If your Node-RED addon uses a different slug,
+enter it there in Advanced Settings.
 
 ### Battery Assisted EV Charging
 
@@ -400,7 +406,7 @@ over once another is 5 % further along), *Equal* or
 discharge share. A **main fuse limit per phase** (same section) keeps each phase below a
 current in every strategy, for charging and discharging (needs the per-phase P1 sensors).
 **Share BMS shortfall** (experimental, default off): when a battery's BMS allows less than its own
-limit — cold cells (30 A, about 1.6 kW below ~6 °C until they warm to ~10 °C) or nearly full / empty — it
+limit — cold cells (e.g. 30 A, about 1.6 kW, between 5 and 10 °C) or nearly full / empty — it
 counts at what the BMS allows, so the rest of the group's power goes to the other batteries.
 **Use at your own risk:** it is a software limit, not electrical protection —
 always have an electrician check your installation.
@@ -413,24 +419,30 @@ not switch RS485 back on, sends it no commands and no limit writes, and in a pow
 limits reserved for it. A banner shows while the mode is on. Switch it off when the maintenance is done:
 HBA switches RS485 back on at once.
 
-### Preview dashboard
+### HBC-based dashboard
 
-Next to the Home Battery Assistant dashboard (kept close to HBC's, for users switching over) the
-installer also downloads `lovelace/battery_assistant_preview.yaml`: the new HBA dashboard with
-HBA's own improvements, tried out there first. It only appears once registered:
+`lovelace/battery_assistant.yaml` is the HBA dashboard, with all of HBA's views (Planned, Car / EV,
+Savings, Insights with the decision log, Labs). Until 2026-12-09 it was the preview dashboard
+(`/hba-preview/`). The dashboard that used to be the main one, kept close to Home Battery Control's
+layout for users switching over, is still downloaded as `lovelace/battery_assistant_hbc.yaml`. It lacks
+most HBA features, and says so at the top. It only appears once registered:
 
 ```yaml
 lovelace:
   dashboards:
-    hba-preview:
+    hba-hbc:
       mode: yaml
-      title: HBA (preview)
-      icon: mdi:home-battery
+      title: HBA (HBC based)
+      icon: mdi:battery-charging
       show_in_sidebar: true
-      filename: lovelace/battery_assistant_preview.yaml
+      filename: lovelace/battery_assistant_hbc.yaml
 ```
 
-(Add the `hba-preview:` entry under your existing `lovelace: dashboards:`; restart Home Assistant.)
+(Add the `hba-hbc:` entry under your existing `lovelace: dashboards:`; restart Home Assistant. The URL must
+be `hba-hbc`: its links point there.)
+
+**Had the preview registered?** `lovelace/battery_assistant_preview.yaml` is no longer updated (the installer
+reminds you). Remove its `hba-preview:` entry and delete the file.
 
 ### Why is charging limited?
 
@@ -477,14 +489,27 @@ charge at night → sell tomorrow morning".
   doubles the calculation time to about 1 s).
 - With the EV project connected (*Car plan input*), the plan picks the car's cheapest hours before departure
   below its max price, and leaves room for tomorrow's sun on days the car is home.
-- **Cold batteries:** a battery whose coldest cell is below 12 °C is planned at its BMS winter level (30 A,
-  ~1.6 kW) for the hours after the running one; the running hour uses what the batteries can do now.
+- **BMS limits (Venus E 3.0):** the plan uses the battery's own BMS tables (charge and discharge current by
+  temperature of the warmest cell and SoC, read from BMS firmware 115). Example: at 10-15 °C a battery
+  charges at 70 A up to 70 % SoC and at 30 A above; below 5 °C at 10 A, below 0 °C at 5 A. Each energy
+  level of the plan gets the power the BMS allows there, so a charge slows down where the battery will;
+  later hours keep today's temperature, unless the experimental prediction below is on. The running hour uses
+  what the batteries can do now.
+- **Cold batteries, predicted cell temperature (experimental, off by default):** for batteries in a cold room
+  (garage, shed). Set *Battery room temperature sensor* (Planned view, Cold batteries) and the plan follows each
+  battery's warmest cell per hour and per stored energy: cooling toward the room (time constant ~5.4 h) and
+  about +3.8 °C per kWh it charged since the lowest point of the plan (measured on one install, four Venus E
+  3.0 in a garage). Each hour gets the BMS limit it expects at each energy level, so on a cold night the plan
+  knows charging speeds up once the batteries have taken some energy, and only counts warmth from charging it
+  plans itself. Empty = off, no extra calculation. Insights → *Cold batteries per hour*: per hour the expected
+  warmest cell, the max charge power and what charging before the cheapest Charge hour costs extra.
 - **Car hours next to charging batteries** (*Car hours with charging batteries*, EV Charge view): up to the
   car's Minimum the car always goes first (full power, the batteries take the phase room it leaves).
   Above Minimum, **Auto** (default) decides per hour: in the car hours where the batteries charge from the
   grid next to the car, it also works out **Balance** (the batteries leave the car its 6 A minimum, a 1-phase
-  car 1.4 kW, so the charger slows the car instead of pausing it) and keeps it only where the whole plan
-  gets more than 2 cents cheaper. **Car first** = the car first in every hour. A large house load on a
+  car 1.4 kW, so the charger slows the car instead of pausing it) and uses it when the whole plan gets
+  at least 5 cents cheaper; once chosen, Balance stays until Car first is 5 cents cheaper, so a near-tie
+  does not switch the car's charging rate at every new plan. **Car first** = the car first in every hour. A large house load on a
   battery phase can still pause the car for a moment in a Balance hour. In the first 2 minutes of a car
   hour, until the car charges, the batteries already leave it its room, so the charger can start it. With
   Car first, the Balance plan
@@ -498,7 +523,7 @@ charge at night → sell tomorrow morning".
   charger's energy meter says the car has that hour's kWh. Settings: *ends before departure* (hours) and
   *latest plug-in time* (an expected car).
 - **Ask before Normal** (switch, default off): a phone question with buttons (charge Normal tonight or not,
-  is the car leaving) right after the car is plugged in — as soon as the plan has the car, a second or two —
+  is the car leaving) right after the car is plugged in, at any time of day — as soon as the plan has the car, a second or two —
   and at the EV project's reminder time (default 20:00) when it did not ask yet that day. No answer = it
   charges.
 - Charge and Sell run to the energy the plan expects at the end of the hour. Charge uses the power the
@@ -522,15 +547,18 @@ charge at night → sell tomorrow morning".
   settings change names the setting with its old and new value, e.g.
   "settings changed (Planned: efficiency: 85 → 80)"; car SoC steps only when they change those hours. Also: each answer to the car
   question ("Car question answered: Not leaving (Next departure)") and a car choice going back to Auto
-  after its departure. Only while Planned is the strategy; kept as long as the recorder keeps its history.
+  after its departure. With the cold battery prediction on, a Charge that starts with cold cells while a
+  cheaper Charge hour with more charge power follows adds what charging now costs extra ("... Costs +€0.03
+  (€0.017/kWh) vs charging at 05:00."). Only while Planned is the strategy; kept as long as the recorder keeps
+  its history.
 - **BMS limit log** (any strategy): a Logbook line *HBA BMS* (on `sensor.hba_decision_log`) when a
   battery's BMS starts or stops limiting its charge or discharge power, after the level has held 2 minutes,
-  e.g. "M3 discharge limited by the BMS: 40 A, about 2.1 kW (own limit 2.5 kW) (was 100 A). Coldest cell
+  e.g. "M3 discharge limited by the BMS: 40 A, about 2.1 kW (own limit 2.5 kW) (was 100 A). Warmest cell
   5.2 °C, SoC 25 %." Levels above the battery's own limit write nothing.
 - **Power limit log** (any strategy): a line *HBA Limits* when the batteries start or stop running at the
   main fuse, car first, Balance or BMS limit (the Overview's "limited" line), with what they can do and,
   with Planned in a Charge / Sell / Car hour, the power the plan counted on.
-- Settings: wear cost per kWh (default 0), a reserve for unexpected loads, a separate sell-price
+- Settings: wear cost per kWh (default 0; counts on Sell / Charge cycles, not against covering the house), a reserve for unexpected loads, a separate sell-price
   sensor + deduction, a minimum advantage of selling (only sell from the battery when it beats keeping
   the energy by at least this much per kWh), and switches to leave out grid charging, Sell or Zero import.
 - **Prices:** buy = your supplier's all-in price (market + purchase fee + energy tax + VAT). Under net
@@ -570,7 +598,9 @@ Off by default (*Collect presence per floor* in the preview dashboard's **Labs**
 much of every hour each HA floor is occupied, as long-term statistics, to predict heating and house use
 later. Sources: room trackers whose state is an area name (e.g. Bermuda `sensor.*_ble_area`), binary
 sensors, and optionally every motion / occupancy / presence sensor on the floor. A room tracker counts
-on a floor after 2 min there; a floor stays occupied 10 min after the last source left. It only
+on a floor after 2 min there; a floor stays occupied 10 min after the last source left (both settable).
+An optional arrival delay makes a floor count only once someone is still there that long after
+arriving, so short visits do not count (e.g. for heating per floor). It only
 collects data: nothing controls the batteries yet. Each floor's *Present* sensor lists the motion sensors
 that count for it (attribute `motion_sensors`) and the sources that see someone now (`by`).
 

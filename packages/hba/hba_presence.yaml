@@ -1,6 +1,9 @@
 # =============================================================================
 # HBA Labs — presence per floor (experimental, off by default)
 #
+# Entity IDs carry no "labs" (renamed in r28, user 2026-11-25): a feature that leaves Labs then keeps its IDs;
+# only the dashboard section and this header say Labs.
+#
 # Collects how much of each hour every floor is occupied, as long-term
 # statistics, so heating (one AC per floor) and house use can be predicted
 # later. Nothing here controls anything and the Planned strategy does not
@@ -10,20 +13,33 @@
 # occupied when one of the presence sources puts someone on it:
 #   - a sensor whose state is an area name or id (a room tracker such as
 #     Bermuda's sensor.<device>_area, ESPresense) → that area's floor, once it
-#     has stayed on that floor for 2 min (sensor.hba_labs_presence_trackers;
+#     has stayed on that floor for 2 min (sensor.hba_presence_trackers;
 #     short jumps to another floor are ignored)
 #   - a binary_sensor that is on → the floor of its own area
-#   - with input_boolean.hba_labs_presence_motion on: every motion / occupancy
+#   - with input_boolean.hba_presence_motion on: every motion / occupancy
 #     / presence binary_sensor whose area is on the floor
-# binary_sensor.hba_labs_floor_N_present = someone there now; _occupied stays
+# binary_sensor.hba_presence_floor_N_present = someone there now; _occupied stays
 # on 10 min after the last source left: room trackers flip between floors
 # stacked above each other (prod 2026-11-04/05: one phone changed area 3,844
 # times in 51 h) and motion sensors only report movement.
+# Three settings (0 = the default, user 2026-11-28: use the floor sensors for
+# heating without an extra sensor per install, and installs differ: motion only
+# needs a long hold, mmWave a short one):
+#   input_number.hba_presence_arrival_delay  a floor counts as occupied only once
+#     someone is still seen there N min after arriving (0 = at once). Any source
+#     on the floor counts (hallway motion, then the kitchen). Filters short
+#     visits; prod 2026-11-26..28: 3 ground-floor visits of 1-6 min heated the AC.
+#   input_number.hba_presence_tracker_wait   minutes a room tracker must stay on
+#     a floor before it counts (0 = 2). Prod 2026-11-26..28: a phone still
+#     changed floor 20 times an hour, 85 % of them back within 2 min.
+#   input_number.hba_presence_hold           minutes a floor stays occupied after
+#     the last source left (0 = 10).
+# Changing a setting changes what the occupancy history means from then on.
 #
-# sensor.hba_labs_floor_N_occupancy (0/100 %, state_class measurement) is what
+# sensor.hba_presence_floor_N_occupancy (0/100 %, state_class measurement) is what
 # the recorder keeps: its hourly mean = the share of that hour the floor was
 # occupied. Room trackers are text sensors, which get no long-term statistics,
-# and states are kept only a few days. sensor.hba_labs_home_occupancy does the
+# and states are kept only a few days. sensor.hba_presence_home_occupancy does the
 # same for "anyone home" (zone.home, or any floor occupied).
 #
 # The history belongs to the slot, not the floor: with the floors list empty the
@@ -36,34 +52,61 @@
 # =============================================================================
 
 input_boolean:
-  hba_labs_presence:
-    name: "HBA Labs Presence"
+  hba_presence:
+    name: "HBA Presence"
     icon: mdi:flask-outline
-  hba_labs_presence_motion:
-    name: "HBA Labs Presence Motion"
+  hba_presence_motion:
+    name: "HBA Presence Motion"
     icon: mdi:motion-sensor
+
+input_number:
+  # 0 = the default of each (see the header); box, not slider
+  hba_presence_arrival_delay:
+    name: "HBA Presence Arrival Delay"
+    min: 0
+    max: 30
+    step: 1
+    unit_of_measurement: min
+    mode: box
+    icon: mdi:timer-sand
+  hba_presence_tracker_wait:
+    name: "HBA Presence Tracker Wait"
+    min: 0
+    max: 10
+    step: 0.5
+    unit_of_measurement: min
+    mode: box
+    icon: mdi:map-marker-question-outline
+  hba_presence_hold:
+    name: "HBA Presence Hold"
+    min: 0
+    max: 60
+    step: 1
+    unit_of_measurement: min
+    mode: box
+    icon: mdi:timer-outline
 
 input_text:
   # Floor names or ids, comma-separated, in slot order. Empty = the first 4 HA floors.
-  hba_labs_presence_floors:
-    name: "HBA Labs Presence Floors"
+  hba_presence_floors:
+    name: "HBA Presence Floors"
     max: 255
     icon: mdi:home-floor-1
   # Room trackers and other presence entities, comma-separated
-  hba_labs_presence_sources:
-    name: "HBA Labs Presence Sources"
+  hba_presence_sources:
+    name: "HBA Presence Sources"
     max: 255
     icon: mdi:account-search-outline
 
 template:
   - sensor:
       # The configured floors as floor ids, comma-separated in slot order
-      - name: "HBA Labs Presence Floors Resolved"
-        unique_id: hba_labs_presence_floors_resolved
+      - name: "HBA Presence Floors Resolved"
+        unique_id: hba_presence_floors_resolved
         icon: mdi:home-floor-1
-        availability: "{{ is_state('input_boolean.hba_labs_presence', 'on') }}"
+        availability: "{{ is_state('input_boolean.hba_presence', 'on') }}"
         state: >-
-          {%- set raw = states('input_text.hba_labs_presence_floors') | trim -%}
+          {%- set raw = states('input_text.hba_presence_floors') | trim -%}
           {%- set all = floors() -%}
           {%- set ns = namespace(ids=[]) -%}
           {%- if raw in ['', 'unknown', 'unavailable'] -%}
@@ -83,7 +126,7 @@ template:
         attributes:
           # Configured entries that match no floor (shown on the Labs view)
           not_found: >-
-            {%- set raw = states('input_text.hba_labs_presence_floors') | trim -%}
+            {%- set raw = states('input_text.hba_presence_floors') | trim -%}
             {%- set all = floors() -%}
             {%- set names = all | map('floor_name') | map('lower') | list -%}
             {%- set ns = namespace(l=[]) -%}
@@ -98,36 +141,36 @@ template:
 
       # Someone home: a person in zone.home, or any floor occupied (a motion sensor also
       # catches someone without a tracked phone)
-      - name: "HBA Labs Home Occupancy"
-        unique_id: hba_labs_home_occupancy
+      - name: "HBA Presence Home Occupancy"
+        unique_id: hba_presence_home_occupancy
         unit_of_measurement: "%"
         state_class: measurement
         icon: mdi:home-account
-        availability: "{{ is_state('input_boolean.hba_labs_presence', 'on') and states('zone.home') | is_number }}"
+        availability: "{{ is_state('input_boolean.hba_presence', 'on') and states('zone.home') | is_number }}"
         state: >-
           {{ 100 if states('zone.home') | int(0) > 0
-             or ['binary_sensor.hba_labs_floor_1_occupied', 'binary_sensor.hba_labs_floor_2_occupied',
-                 'binary_sensor.hba_labs_floor_3_occupied', 'binary_sensor.hba_labs_floor_4_occupied']
+             or ['binary_sensor.hba_presence_floor_1_occupied', 'binary_sensor.hba_presence_floor_2_occupied',
+                 'binary_sensor.hba_presence_floor_3_occupied', 'binary_sensor.hba_presence_floor_4_occupied']
                 | select('is_state', 'on') | list | count > 0 else 0 }}
 
       # Recorded share of the time the slot's floor is occupied (0/100 %)
-      - name: "HBA Labs Floor 1 Occupancy"
-        unique_id: hba_labs_floor_1_occupancy
+      - name: "HBA Presence Floor 1 Occupancy"
+        unique_id: hba_presence_floor_1_occupancy
         unit_of_measurement: "%"
         state_class: measurement
         icon: mdi:home-floor-1
         availability: &occ_avail >-
           {%- set n = this.entity_id | regex_findall('floor_(\d)_') | first | default(0) | int -%}
-          {{ states('binary_sensor.hba_labs_floor_' ~ n ~ '_occupied') in ['on', 'off'] }}
+          {{ states('binary_sensor.hba_presence_floor_' ~ n ~ '_occupied') in ['on', 'off'] }}
         state: &occ_state >-
           {%- set n = this.entity_id | regex_findall('floor_(\d)_') | first | default(0) | int -%}
-          {{ 100 if is_state('binary_sensor.hba_labs_floor_' ~ n ~ '_occupied', 'on') else 0 }}
+          {{ 100 if is_state('binary_sensor.hba_presence_floor_' ~ n ~ '_occupied', 'on') else 0 }}
         attributes:
           floor: &occ_floor >-
             {%- set n = this.entity_id | regex_findall('floor_(\d)_') | first | default(0) | int -%}
-            {{ state_attr('binary_sensor.hba_labs_floor_' ~ n ~ '_occupied', 'floor') }}
-      - name: "HBA Labs Floor 2 Occupancy"
-        unique_id: hba_labs_floor_2_occupancy
+            {{ state_attr('binary_sensor.hba_presence_floor_' ~ n ~ '_occupied', 'floor') }}
+      - name: "HBA Presence Floor 2 Occupancy"
+        unique_id: hba_presence_floor_2_occupancy
         unit_of_measurement: "%"
         state_class: measurement
         icon: mdi:home-floor-2
@@ -135,8 +178,8 @@ template:
         state: *occ_state
         attributes:
           floor: *occ_floor
-      - name: "HBA Labs Floor 3 Occupancy"
-        unique_id: hba_labs_floor_3_occupancy
+      - name: "HBA Presence Floor 3 Occupancy"
+        unique_id: hba_presence_floor_3_occupancy
         unit_of_measurement: "%"
         state_class: measurement
         icon: mdi:home-floor-3
@@ -144,8 +187,8 @@ template:
         state: *occ_state
         attributes:
           floor: *occ_floor
-      - name: "HBA Labs Floor 4 Occupancy"
-        unique_id: hba_labs_floor_4_occupancy
+      - name: "HBA Presence Floor 4 Occupancy"
+        unique_id: hba_presence_floor_4_occupancy
         unit_of_measurement: "%"
         state_class: measurement
         icon: mdi:home-floor-l
@@ -157,21 +200,21 @@ template:
   - binary_sensor:
       # Someone on the slot's floor right now (no hold); the sources that put
       # someone there in attribute by
-      - name: "HBA Labs Floor 1 Present"
-        unique_id: hba_labs_floor_1_present
+      - name: "HBA Presence Floor 1 Present"
+        unique_id: hba_presence_floor_1_present
         device_class: occupancy
         availability: &pr_avail >-
           {%- set n = this.entity_id | regex_findall('floor_(\d)_') | first | default(0) | int -%}
-          {%- set ids = states('sensor.hba_labs_presence_floors_resolved').split(',') | reject('eq', '') | list -%}
-          {{ is_state('input_boolean.hba_labs_presence', 'on') and n >= 1 and ids | length >= n }}
+          {%- set ids = states('sensor.hba_presence_floors_resolved').split(',') | reject('eq', '') | list -%}
+          {{ is_state('input_boolean.hba_presence', 'on') and n >= 1 and ids | length >= n }}
         state: &pr_state >-
           {%- set n = this.entity_id | regex_findall('floor_(\d)_') | first | default(0) | int -%}
-          {%- set ids = states('sensor.hba_labs_presence_floors_resolved').split(',') | reject('eq', '') | list -%}
+          {%- set ids = states('sensor.hba_presence_floors_resolved').split(',') | reject('eq', '') | list -%}
           {%- set fl = ids[n - 1] if n >= 1 and ids | length >= n else none -%}
           {%- set ns = namespace(by=[]) -%}
-          {%- set tr = state_attr('sensor.hba_labs_presence_trackers', 'trackers') or {} -%}
+          {%- set tr = state_attr('sensor.hba_presence_trackers', 'trackers') or {} -%}
           {%- if fl -%}
-            {%- for e in states('input_text.hba_labs_presence_sources').split(',') | map('trim') | reject('eq', '') -%}
+            {%- for e in states('input_text.hba_presence_sources').split(',') | map('trim') | reject('eq', '') -%}
               {%- set st = states(e) -%}
               {%- if e.startswith('binary_sensor.') -%}
                 {%- if st == 'on' and floor_id(e) == fl -%}
@@ -181,11 +224,11 @@ template:
                 {%- set ns.by = ns.by + [e] -%}
               {%- endif -%}
             {%- endfor -%}
-            {%- if is_state('input_boolean.hba_labs_presence_motion', 'on') -%}
+            {%- if is_state('input_boolean.hba_presence_motion', 'on') -%}
               {%- for s in states.binary_sensor
                   | selectattr('state', 'eq', 'on') | selectattr('attributes.device_class', 'defined')
                     | selectattr('attributes.device_class', 'in', ['motion', 'occupancy', 'presence'])
-                    | rejectattr('entity_id', 'search', '^binary_sensor\.hba_labs_') -%}
+                    | rejectattr('entity_id', 'search', '^binary_sensor\.hba_presence_') -%}
                 {%- if floor_id(s.entity_id) == fl and s.entity_id not in ns.by -%}
                   {%- set ns.by = ns.by + [s.entity_id] -%}
                 {%- endif -%}
@@ -196,12 +239,12 @@ template:
         attributes:
           by: &pr_by >-
             {%- set n = this.entity_id | regex_findall('floor_(\d)_') | first | default(0) | int -%}
-            {%- set ids = states('sensor.hba_labs_presence_floors_resolved').split(',') | reject('eq', '') | list -%}
+            {%- set ids = states('sensor.hba_presence_floors_resolved').split(',') | reject('eq', '') | list -%}
             {%- set fl = ids[n - 1] if n >= 1 and ids | length >= n else none -%}
             {%- set ns = namespace(by=[]) -%}
-            {%- set tr = state_attr('sensor.hba_labs_presence_trackers', 'trackers') or {} -%}
+            {%- set tr = state_attr('sensor.hba_presence_trackers', 'trackers') or {} -%}
             {%- if fl -%}
-              {%- for e in states('input_text.hba_labs_presence_sources').split(',')
+              {%- for e in states('input_text.hba_presence_sources').split(',')
                   | map('trim') | reject('eq', '') -%}
                 {%- set st = states(e) -%}
                 {%- if e.startswith('binary_sensor.') -%}
@@ -214,12 +257,12 @@ template:
               {%- endfor -%}
               {#- Motion sensors as one entry: listing each one wrote a recorder row at every switch
                   between them (an mmWave's moving / still target, prod 2026-11-08: ~1300 rows a day) -#}
-              {%- if is_state('input_boolean.hba_labs_presence_motion', 'on') -%}
+              {%- if is_state('input_boolean.hba_presence_motion', 'on') -%}
                 {%- set nm = namespace(on=false) -%}
                 {%- for s in states.binary_sensor
                     | selectattr('state', 'eq', 'on') | selectattr('attributes.device_class', 'defined')
                         | selectattr('attributes.device_class', 'in', ['motion', 'occupancy', 'presence'])
-                        | rejectattr('entity_id', 'search', '^binary_sensor\.hba_labs_') -%}
+                        | rejectattr('entity_id', 'search', '^binary_sensor\.hba_presence_') -%}
                   {%- if floor_id(s.entity_id) == fl and s.entity_id not in ns.by -%}
                     {%- set nm.on = true -%}
                   {%- endif -%}
@@ -236,13 +279,13 @@ template:
           # in between, unlike listing the ones that are on (see "Motion sensors" above).
           motion_sensors: &pr_motion >-
             {%- set n = this.entity_id | regex_findall('floor_(\d)_') | first | default(0) | int -%}
-            {%- set ids = states('sensor.hba_labs_presence_floors_resolved').split(',') | reject('eq', '') | list -%}
+            {%- set ids = states('sensor.hba_presence_floors_resolved').split(',') | reject('eq', '') | list -%}
             {%- set fl = ids[n - 1] if n >= 1 and ids | length >= n else none -%}
             {%- set ns = namespace(l=[]) -%}
-            {%- if fl and is_state('input_boolean.hba_labs_presence_motion', 'on') -%}
+            {%- if fl and is_state('input_boolean.hba_presence_motion', 'on') -%}
               {%- for s in states.binary_sensor | selectattr('attributes.device_class', 'defined')
                   | selectattr('attributes.device_class', 'in', ['motion', 'occupancy', 'presence'])
-                  | rejectattr('entity_id', 'search', '^binary_sensor\.hba_labs_') -%}
+                  | rejectattr('entity_id', 'search', '^binary_sensor\.hba_presence_') -%}
                 {%- if floor_id(s.entity_id) == fl -%}
                   {%- set ns.l = ns.l + [s.entity_id] -%}
                 {%- endif -%}
@@ -251,10 +294,10 @@ template:
             {{ ns.l | sort }}
           floor: &pr_floor >-
             {%- set n = this.entity_id | regex_findall('floor_(\d)_') | first | default(0) | int -%}
-            {%- set ids = states('sensor.hba_labs_presence_floors_resolved').split(',') | reject('eq', '') | list -%}
+            {%- set ids = states('sensor.hba_presence_floors_resolved').split(',') | reject('eq', '') | list -%}
             {{ floor_name(ids[n - 1]) if n >= 1 and ids | length >= n else none }}
-      - name: "HBA Labs Floor 2 Present"
-        unique_id: hba_labs_floor_2_present
+      - name: "HBA Presence Floor 2 Present"
+        unique_id: hba_presence_floor_2_present
         device_class: occupancy
         availability: *pr_avail
         state: *pr_state
@@ -262,8 +305,8 @@ template:
           by: *pr_by
           motion_sensors: *pr_motion
           floor: *pr_floor
-      - name: "HBA Labs Floor 3 Present"
-        unique_id: hba_labs_floor_3_present
+      - name: "HBA Presence Floor 3 Present"
+        unique_id: hba_presence_floor_3_present
         device_class: occupancy
         availability: *pr_avail
         state: *pr_state
@@ -271,8 +314,8 @@ template:
           by: *pr_by
           motion_sensors: *pr_motion
           floor: *pr_floor
-      - name: "HBA Labs Floor 4 Present"
-        unique_id: hba_labs_floor_4_present
+      - name: "HBA Presence Floor 4 Present"
+        unique_id: hba_presence_floor_4_present
         device_class: occupancy
         availability: *pr_avail
         state: *pr_state
@@ -284,8 +327,9 @@ template:
   # Settled floor per room tracker (non-binary source), sampled every 20 s:
   # trackers = {source: {f: floor now, t: since when, s: settled floor}}. A
   # tracker settles on a floor (or on none = away/out of range) after 2 min
-  # there; until then the previous settled floor stays. Prod 2026-11-05: a
-  # phone in the bedroom jumped to the attic for ~5 s, 230-360 times a night;
+  # there (input_number.hba_presence_tracker_wait, 0 = 2); until then the
+  # previous settled floor stays. Prod 2026-11-05: a phone in the bedroom
+  # jumped to the attic for ~5 s, 230-360 times a night;
   # counting every jump kept the attic occupied all night. A delay per area
   # instead would drop the bedroom too (every jump restarts it). Lost at a
   # restart: no settled floor for the first 2 min.
@@ -297,30 +341,35 @@ template:
       - trigger: event
         event_type: event_template_reloaded
     sensor:
-      - name: "HBA Labs Presence Trackers"
-        unique_id: hba_labs_presence_trackers
+      - name: "HBA Presence Trackers"
+        unique_id: hba_presence_trackers
         icon: mdi:map-marker-path
-        availability: "{{ is_state('input_boolean.hba_labs_presence', 'on') }}"
+        availability: "{{ is_state('input_boolean.hba_presence', 'on') }}"
         state: >-
-          {{ states('input_text.hba_labs_presence_sources').split(',') | map('trim')
+          {{ states('input_text.hba_presence_sources').split(',') | map('trim')
              | reject('eq', '') | reject('match', 'binary_sensor\.') | list | count }}
         attributes:
           trackers: >-
             {%- set prev = (this.attributes | default({})).get('trackers') or {} -%}
             {%- set now_ts = as_timestamp(now()) | int -%}
+            {%- set wait = ((states('input_number.hba_presence_tracker_wait') | float(0)) or 2) * 60 -%}
             {%- set ns = namespace(d={}) -%}
-            {%- for e in states('input_text.hba_labs_presence_sources').split(',') | map('trim')
+            {%- for e in states('input_text.hba_presence_sources').split(',') | map('trim')
                   | reject('eq', '') | reject('match', 'binary_sensor\.') -%}
               {%- set st = states(e) -%}
               {%- set f = floor_id(st) if st not in ['unknown', 'unavailable'] else none -%}
               {%- set p = prev.get(e) or {} -%}
               {%- set t = p.get('t', now_ts) if 'f' in p and p.get('f') == f else now_ts -%}
-              {%- set s = f if now_ts - t >= 120 else p.get('s') -%}
+              {%- set s = f if now_ts - t >= wait else p.get('s') -%}
               {%- set ns.d = dict(ns.d.items() | list + [(e, {'f': f, 't': t, 's': s})]) -%}
             {%- endfor -%}
             {{ ns.d }}
 
-  # Occupied = present, or present in the last 10 min (empty_since). Not delay_off:
+  # Active = present, or present in the last 10 min (empty_since; hold setting,
+  # 0 = 10). Occupied = active, and once someone was still seen there the arrival
+  # delay after arriving (attribute arrived = first present on an empty floor,
+  # confirmed = that happened; both reset when the floor is no longer active).
+  # With delay 0, occupied = active, as before 2026-11-28. Not delay_off:
   # HA restarts that timer on every re-render, and the present templates re-render
   # on every room-tracker change and (motion on) about every minute, so a floor
   # would hardly ever go empty. Checked every minute and on every present change.
@@ -330,7 +379,7 @@ template:
   # survive a restart ('unknown'): a floor left just before it goes empty at once.
   - triggers:
       - trigger: state
-        entity_id: binary_sensor.hba_labs_floor_1_present
+        entity_id: binary_sensor.hba_presence_floor_1_present
       - trigger: time_pattern
         minutes: "/1"
       - trigger: homeassistant
@@ -338,39 +387,74 @@ template:
       - trigger: event
         event_type: event_template_reloaded
     binary_sensor:
-      - name: "HBA Labs Floor 1 Occupied"
-        unique_id: hba_labs_floor_1_occupied
+      - name: "HBA Presence Floor 1 Occupied"
+        unique_id: hba_presence_floor_1_occupied
         device_class: occupancy
         availability: &oc_avail >-
           {%- set n = this.entity_id | regex_findall('floor_(\d)_') | first | default(0) | int -%}
-          {{ states('binary_sensor.hba_labs_floor_' ~ n ~ '_present') in ['on', 'off'] }}
+          {{ states('binary_sensor.hba_presence_floor_' ~ n ~ '_present') in ['on', 'off'] }}
         state: &oc_state >-
           {%- set n = this.entity_id | regex_findall('floor_(\d)_') | first | default(0) | int -%}
           {%- set a = this.attributes | default({}) -%}
+          {%- set p = is_state('binary_sensor.hba_presence_floor_' ~ n ~ '_present', 'on') -%}
+          {%- set now_ts = as_timestamp(now()) -%}
+          {%- set hold = ((states('input_number.hba_presence_hold') | float(0)) or 10) * 60 -%}
+          {%- set delay = (states('input_number.hba_presence_arrival_delay') | float(0)) * 60 -%}
           {#- none = present at the previous render, so it just became empty -#}
           {%- set es = a.get('empty_since') if 'empty_since' in a else 'unknown' -%}
-          {{ is_state('binary_sensor.hba_labs_floor_' ~ n ~ '_present', 'on')
-             or es is none or as_timestamp(now()) - as_timestamp(es, 0) < 600 }}
+          {%- set active = p or es is none or now_ts - as_timestamp(es, 0) < hold -%}
+          {%- set arr = a.get('arrived') -%}
+          {#- confirmed missing (sensor from before 2026-11-28): the state it had -#}
+          {{ active
+             and (a.get('confirmed', this.state == 'on') == true
+               or (p and (delay <= 0 or (arr is not none and now_ts - as_timestamp(arr, now_ts) >= delay)))) }}
         attributes:
           empty_since: &oc_empty >-
             {%- set n = this.entity_id | regex_findall('floor_(\d)_') | first | default(0) | int -%}
             {%- set a = this.attributes | default({}) -%}
-            {%- if is_state('binary_sensor.hba_labs_floor_' ~ n ~ '_present', 'on') -%}
+            {%- if is_state('binary_sensor.hba_presence_floor_' ~ n ~ '_present', 'on') -%}
               {{ none }}
             {%- elif 'empty_since' not in a -%}
               unknown
             {%- else -%}
               {{ a.get('empty_since') or now().isoformat() }}
             {%- endif -%}
+          arrived: &oc_arrived >-
+            {%- set n = this.entity_id | regex_findall('floor_(\d)_') | first | default(0) | int -%}
+            {%- set a = this.attributes | default({}) -%}
+            {%- set p = is_state('binary_sensor.hba_presence_floor_' ~ n ~ '_present', 'on') -%}
+            {%- set hold = ((states('input_number.hba_presence_hold') | float(0)) or 10) * 60 -%}
+            {%- set es = a.get('empty_since') if 'empty_since' in a else 'unknown' -%}
+            {%- set active = p or es is none or as_timestamp(now()) - as_timestamp(es, 0) < hold -%}
+            {%- if p -%}
+              {{ a.get('arrived') or now().isoformat() }}
+            {%- elif active -%}
+              {{ a.get('arrived') }}
+            {%- else -%}
+              {{ none }}
+            {%- endif -%}
+          confirmed: &oc_confirmed >-
+            {%- set n = this.entity_id | regex_findall('floor_(\d)_') | first | default(0) | int -%}
+            {%- set a = this.attributes | default({}) -%}
+            {%- set p = is_state('binary_sensor.hba_presence_floor_' ~ n ~ '_present', 'on') -%}
+            {%- set now_ts = as_timestamp(now()) -%}
+            {%- set hold = ((states('input_number.hba_presence_hold') | float(0)) or 10) * 60 -%}
+            {%- set delay = (states('input_number.hba_presence_arrival_delay') | float(0)) * 60 -%}
+            {%- set es = a.get('empty_since') if 'empty_since' in a else 'unknown' -%}
+            {%- set active = p or es is none or now_ts - as_timestamp(es, 0) < hold -%}
+            {%- set arr = a.get('arrived') -%}
+            {{ active
+               and (a.get('confirmed', this.state == 'on') == true
+                 or (p and (delay <= 0 or (arr is not none and now_ts - as_timestamp(arr, now_ts) >= delay)))) }}
           floor: &oc_floor >-
             {%- set n = this.entity_id | regex_findall('floor_(\d)_') | first | default(0) | int -%}
-            {{ state_attr('binary_sensor.hba_labs_floor_' ~ n ~ '_present', 'floor') }}
+            {{ state_attr('binary_sensor.hba_presence_floor_' ~ n ~ '_present', 'floor') }}
           by: &oc_by >-
             {%- set n = this.entity_id | regex_findall('floor_(\d)_') | first | default(0) | int -%}
-            {{ state_attr('binary_sensor.hba_labs_floor_' ~ n ~ '_present', 'by') or [] }}
+            {{ state_attr('binary_sensor.hba_presence_floor_' ~ n ~ '_present', 'by') or [] }}
   - triggers:
       - trigger: state
-        entity_id: binary_sensor.hba_labs_floor_2_present
+        entity_id: binary_sensor.hba_presence_floor_2_present
       - trigger: time_pattern
         minutes: "/1"
       - trigger: homeassistant
@@ -378,18 +462,20 @@ template:
       - trigger: event
         event_type: event_template_reloaded
     binary_sensor:
-      - name: "HBA Labs Floor 2 Occupied"
-        unique_id: hba_labs_floor_2_occupied
+      - name: "HBA Presence Floor 2 Occupied"
+        unique_id: hba_presence_floor_2_occupied
         device_class: occupancy
         availability: *oc_avail
         state: *oc_state
         attributes:
           empty_since: *oc_empty
+          arrived: *oc_arrived
+          confirmed: *oc_confirmed
           floor: *oc_floor
           by: *oc_by
   - triggers:
       - trigger: state
-        entity_id: binary_sensor.hba_labs_floor_3_present
+        entity_id: binary_sensor.hba_presence_floor_3_present
       - trigger: time_pattern
         minutes: "/1"
       - trigger: homeassistant
@@ -397,18 +483,20 @@ template:
       - trigger: event
         event_type: event_template_reloaded
     binary_sensor:
-      - name: "HBA Labs Floor 3 Occupied"
-        unique_id: hba_labs_floor_3_occupied
+      - name: "HBA Presence Floor 3 Occupied"
+        unique_id: hba_presence_floor_3_occupied
         device_class: occupancy
         availability: *oc_avail
         state: *oc_state
         attributes:
           empty_since: *oc_empty
+          arrived: *oc_arrived
+          confirmed: *oc_confirmed
           floor: *oc_floor
           by: *oc_by
   - triggers:
       - trigger: state
-        entity_id: binary_sensor.hba_labs_floor_4_present
+        entity_id: binary_sensor.hba_presence_floor_4_present
       - trigger: time_pattern
         minutes: "/1"
       - trigger: homeassistant
@@ -416,12 +504,14 @@ template:
       - trigger: event
         event_type: event_template_reloaded
     binary_sensor:
-      - name: "HBA Labs Floor 4 Occupied"
-        unique_id: hba_labs_floor_4_occupied
+      - name: "HBA Presence Floor 4 Occupied"
+        unique_id: hba_presence_floor_4_occupied
         device_class: occupancy
         availability: *oc_avail
         state: *oc_state
         attributes:
           empty_since: *oc_empty
+          arrived: *oc_arrived
+          confirmed: *oc_confirmed
           floor: *oc_floor
           by: *oc_by

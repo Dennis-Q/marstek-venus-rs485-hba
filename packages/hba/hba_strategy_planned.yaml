@@ -108,6 +108,10 @@
 #              start of slot t). slope = what a stored kWh is worth there.
 #   wear   wear cost per kWh discharged     msp    minimum profit per kWh sold (not a real cost)
 #   endv   value of a kWh left at the end   eps, tie   tiny tie-breakers between equal options
+#   late, pen   waiting cost of grid charging per kWh per hour / in this slot (not a real cost)
+#   cw     wear on what the battery gives the house (Self-consumption / Zero import), left out of
+#          the choice (not out of the plan's cost)
+#   bms_kw the average charge power the BMS allows over a slot from the planned energy (AC kW)
 # Namespaces: ns_p power limits · ns_in inputs · car the car's grid hours and totals · cs sun into
 #   the car · bt battery to car · fw forward pass (running totals, fw.out = the plan rows) ·
 #   sc Self-consumption only, for the expected gain · b_over grid car hours the batteries replace
@@ -118,7 +122,7 @@
 #   runner-up, how much worse, where it would end · part a partial target · pw power in W (Charge:
 #   whole batteries; Car: house + car) · ev, ev_lim grid car hour · bev kWh from the batteries into
 #   the car · ev_sun kWh of sun into the car · then strategy after an early-finished Charge / Sell ·
-#   du [d, u] when a slot has both
+#   du [d, u] when a slot has both · ckw (Charge) bms_kw of the slot
 
 template:
   # ── EV assist ─────────────────────────────────────────────────────────────────
@@ -274,6 +278,17 @@ template:
             {%- set n = as_timestamp(now()) | int -%}
             {%- set today = now().date() | string -%}
             {%- set e_now = states('sensor.hba_charge_available_energy') | float(0) -%}
+            {#- The full latch counts as full, as in the plan (e_now in the planner, user 2026-11-23) -#}
+            {%- set fl = namespace(add=0) -%}
+            {%- for b in (state_attr('sensor.hba_power_limits', 'full') or []) | map('int') -%}
+              {%- set soc = states('sensor.marstek_m' ~ b ~ '_battery_state_of_charge') | float(-1) -%}
+              {%- set hi = states('input_number.hba_marstek_m' ~ b ~ '_charging_cutoff_capacity') | float(100) -%}
+              {%- set cap = states('sensor.marstek_m' ~ b ~ '_battery_total_energy') | float(0) -%}
+              {%- set cap = cap if cap > 0
+                  else (state_attr('sensor.hba_battery_capacity', 'last_known') or {}).get(b | string, 0) | float(0) -%}
+              {%- set fl.add = fl.add + ([hi - soc, 0] | max) / 100 * cap if soc >= 0 else fl.add -%}
+            {%- endfor -%}
+            {%- set e_now = e_now + fl.add -%}
             {%- set prev = state_attr('binary_sensor.hba_ev_solar_allowed', 'reached') or '' -%}
             {%- set past = plan | selectattr('ts', 'le', n) | list -%}
             {%- set i = past | length - 1 -%}
@@ -490,6 +505,7 @@ template:
           - input_boolean.hba_strategy_planned_car_preview
           - input_text.hba_strategy_planned_car_home_days
           - input_text.hba_strategy_planned_sell_price_entity_id
+          - input_text.hba_strategy_planned_battery_room_temp_entity_id
           - input_text.hba_strategy_solar_aware_forecast_entity_id
           - input_text.hba_strategy_solar_forecast_entity_id
           - input_text.hba_strategy_solar_forecast_tomorrow_entity_id
@@ -541,6 +557,17 @@ template:
         attribute: following
         for: "00:00:10"
         id: settings
+      # The battery room temperature sensor (predicted cell temperature, experimental) has a number
+      # again. After an HA start a Zigbee sensor comes back about a minute after the first plan, which
+      # is then made without the prediction until the next hour (prod 2026-11-24 20:17, 20:47, 21:13;
+      # user: re-plan when it is back). Re-plans only when the plan in force has no prediction (see
+      # replan), so filling in the setting does not plan twice. 10 s, so a flicker does not re-plan.
+      - trigger: template
+        value_template: >-
+          {%- set e = states('input_text.hba_strategy_planned_battery_room_temp_entity_id') | trim -%}
+          {{ e not in ['', 'unknown', 'unavailable'] and is_number(states(e)) }}
+        for: "00:00:10"
+        id: room
     actions:
       # `this` is not available in trigger actions -- read the previous plan by entity id.
       - variables:
@@ -553,7 +580,22 @@ template:
           step: &planned_step >-
             {%- set pph = state_attr('sensor.hba_energy_prices_data', 'datapoints_per_hour') | int(1) -%}
             {{ 3600 // ([pph, 1] | max) }}
-          e_now: &planned_e_now "{{ states('sensor.hba_charge_available_energy') | float(-1) }}"
+          # Stored energy now. A battery in the full latch (sensor.hba_power_limits `full`: SoC within 1 % of
+          # its charge cutoff, or its BMS at 0 A) counts as at its cutoff: after a full charge a Venus E reads
+          # 98.9-99 %, and the plan topped the batteries up by 0.1 kWh at 13:00 before a Sell (prod
+          # 2026-11-18; user 2026-11-23). Also the dispatcher's `avail`, so plan and run agree.
+          e_now: &planned_e_now >-
+            {%- set e = states('sensor.hba_charge_available_energy') | float(-1) -%}
+            {%- set ns = namespace(add=0) -%}
+            {%- for i in (state_attr('sensor.hba_power_limits', 'full') or []) | map('int') if e >= 0 -%}
+              {%- set soc = states('sensor.marstek_m' ~ i ~ '_battery_state_of_charge') | float(-1) -%}
+              {%- set hi = states('input_number.hba_marstek_m' ~ i ~ '_charging_cutoff_capacity') | float(100) -%}
+              {%- set cap = states('sensor.marstek_m' ~ i ~ '_battery_total_energy') | float(0) -%}
+              {%- set cap = cap if cap > 0
+                  else (state_attr('sensor.hba_battery_capacity', 'last_known') or {}).get(i | string, 0) | float(0) -%}
+              {%- set ns.add = ns.add + ([hi - soc, 0] | max) / 100 * cap if soc >= 0 else ns.add -%}
+            {%- endfor -%}
+            {{ (e + ns.add) | round(2) if e >= 0 else e }}
           today_solar_e: &planned_today_solar_e >-
             {%- set sa = states('input_text.hba_strategy_solar_aware_forecast_entity_id') | trim -%}
             {{ sa if sa not in ['', 'unknown', 'unavailable']
@@ -642,6 +684,9 @@ template:
             {%- elif trigger.id == 'manual' -%}refresh asked
             {%- elif trigger.platform in ['homeassistant', 'event'] -%}HA start / reload
             {%- elif trigger.id == 'settings' -%}settings changed
+            {%- elif trigger.id == 'room' -%}
+              {{- '' if (state_attr('sensor.hba_planned_strategy', 'summary') or {}).get('cell')
+                  else 'room temperature back' -}}
             {%- elif prev_plan | length == 0 -%}no plan yet
             {%- elif signature.split('|')[:4] != (prev_sig or '').split('|')[:4] -%}new prices or forecast
             {%- elif signature != prev_sig -%}car changed
@@ -774,34 +819,307 @@ template:
               {%- set pl_d = pl_d if pl_d is mapping and is_state('sensor.hba_power_limits', 'Active') else {} -%}
               {%- set lk_c = lk_c if lk_c is mapping else {} -%}
               {%- set lk_d = lk_d if lk_d is mapping else {} -%}
-              {#- Cold cells: a battery whose coldest cell is below 12 degC counts at its BMS cold level for
-                  the later slots too, 30 A x battery voltage (~1.6 kW instead of ~2.5). Prod 2026-11-22/23:
-                  30 A all evening at rest and through practically the whole night charge (cells 2.5 -> 12
-                  degC; 70 A only 4-23 min, from 9.0-9.3 degC, back to 30 A at 9.2-11.4 degC and 70-78 % SoC;
-                  full power at 14 degC); the plan counted 7.2 kW for 04:00 and got 6.1 (user 2026-11-23).
-                  Not the BMS value of the moment: near full it is 10-15 A by SoC, which would carry over to
-                  the next night. No temperature reading: its full power, as before. -#}
-              {%- set ns_p = namespace(c=0, d=0, max_c=0, cold=[]) -%}
+              {#- BMS limits (Venus E 3.0, BMS 115): the BMS allows a current from two tables, temperature x
+                  SoC, A = % of 100 A (read from the firmware 2026-11-24, tests/bms_limit/bms115_tables.md; source:
+                  the public BMS 115 binary of github.com/sphings79/marstek-firmware-archiv). Row = the WARMEST
+                  cell up to the row's temperature, column = SoC up to the column's value. Every prod step
+                  11-22..24 fits (e.g. 10-15 degC: 70 A to 70 % SoC, 30 A above; M1 11-24 04:46 at 72.7 %). The
+                  BMS changes row ~0.5-1 degC above a boundary going up and ~3.5 degC below it going down (prod
+                  11-22..24), so the row is the one between (warmest - 1) and (warmest + 3.5) that gives the
+                  battery's BMS limit now; none fits (e.g. 0 A when full) -> the row of the warmest cell. Later
+                  slots keep today's row (the cells warm while charging: the next re-plan sees it) and take the
+                  SoC column of each energy level (lvl below): every battery at the same share of its range.
+                  Replaces "30 A below 12 degC (coldest cell), any SoC" of 11-23 (user 2026-11-24: make the
+                  plan match how the battery behaves). No temperature / voltage reading: its own limit. -#}
+              {%- set bt_c = {'t': [-10, 0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60],
+                  's': [10, 20, 30, 40, 50, 60, 70, 80, 90, 95, 100],
+                  'm': [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [5, 5, 5, 5, 5, 5, 5, 5, 3, 3, 3],
+                        [10, 10, 10, 10, 10, 10, 10, 10, 5, 3, 3], [30, 30, 30, 30, 30, 30, 30, 15, 15, 15, 10],
+                        [70, 70, 70, 70, 70, 70, 70, 30, 30, 10, 10], [80, 80, 80, 80, 80, 80, 80, 80, 80, 20, 20],
+                        [80, 80, 80, 80, 80, 80, 80, 80, 80, 20, 20],
+                        [100, 100, 100, 100, 100, 100, 100, 100, 80, 50, 50],
+                        [100, 100, 100, 100, 100, 100, 100, 100, 80, 50, 50],
+                        [100, 100, 100, 100, 100, 100, 100, 100, 80, 50, 50],
+                        [100, 100, 100, 100, 100, 100, 100, 100, 80, 50, 50],
+                        [100, 100, 100, 100, 100, 100, 100, 100, 80, 50, 50],
+                        [30, 30, 30, 30, 30, 30, 30, 30, 20, 20, 20], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]]} -%}
+              {#- Discharge: SoC axis 0, 10 .. 100, 101 (column = the 10 % band), temperature -30, -20, -10, -5,
+                  0 .. 60 -#}
+              {%- set bt_d = {'t': [-30, -20, -10, -5, 0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60],
+                  's': [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 101],
+                  'm': [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                        [10, 20, 20, 20, 50, 50, 50, 50, 50, 50, 50], [10, 30, 50, 50, 50, 50, 50, 50, 50, 50, 50],
+                        [10, 30, 50, 50, 50, 50, 50, 50, 50, 50, 50], [20, 40, 80, 80, 80, 80, 80, 80, 80, 80, 80],
+                        [20, 40, 80, 80, 100, 100, 100, 100, 100, 100, 100],
+                        [50, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100],
+                        [50, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100],
+                        [70, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100],
+                        [70, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100],
+                        [70, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100],
+                        [70, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100],
+                        [70, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100],
+                        [50, 80, 100, 100, 100, 100, 100, 100, 100, 100, 100],
+                        [50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]]} -%}
+              {#- Energy levels of the plan (input_number.hba_strategy_planned_energy_step, 0 = auto 20 steps;
+                  4..100 steps of the usable energy). The time grows with the square of the levels (the
+                  partial Charge / Sell targets): dev box, 25 slots, 41 levels 0.7 s, 61 1.6 s, 91 2.9 s
+                  (2026-11-04) -- it blocks HA that long. The dashboard shows the real step and an estimate
+                  from the last plan's time. -#}
+              {%- set est = states('input_number.hba_strategy_planned_energy_step') | float(0) -%}
+              {%- set K = ([[(emax / est) | round(0, 'ceil') | int, 4] | max, 100] | min if est > 0 else 20) + 1 -%}
+              {%- set dE = emax / ([K - 1, 1] | max) -%}
+              {#- Per battery: its own share of the power (lc / ld: power-group target, else last known, else
+                  register, else 2500 W), its own max (oc / od, for the BMS share), the table rows (-1 = no
+                  table), voltage, SoC range -#}
+              {%- set share = is_state('input_boolean.hba_power_group_bms_share', 'on')
+                  and is_state('sensor.hba_power_limits', 'Active') -%}
+              {%- set pgroups = state_attr('sensor.hba_power_limits', 'groups') -%}
+              {%- set pgroups = pgroups if pgroups is mapping else {} -%}
+              {%- set ns_p = namespace(c=0, d=0, max_c=0, cold=[], bats=[], lc=[], ld=[], plc={}, pld={}) -%}
               {%- for i in range(1, count + 1) -%}
                 {%- set k = i | string -%}
                 {%- set rc = states('number.marstek_m' ~ i ~ '_max_charge_power') | float(0) -%}
                 {%- set rd = states('number.marstek_m' ~ i ~ '_max_discharge_power') | float(0) -%}
                 {%- set lim_c = (pl_c[k] if k in pl_c
                     else (lk_c[k] if k in lk_c else (rc if rc > 50 else 2500))) | float(0) -%}
-                {%- set t_cell = states('sensor.marstek_m' ~ i ~ '_min_cell_temperature') -%}
+                {%- set lim_d = (pl_d[k] if k in pl_d
+                    else (lk_d[k] if k in lk_d else (rd if rd > 50 else 2500))) | float(0) -%}
+                {%- set t_hi = states('sensor.marstek_m' ~ i ~ '_max_cell_temperature') -%}
                 {%- set v_bat = states('sensor.marstek_m' ~ i ~ '_battery_voltage') | float(0) -%}
-                {%- if is_number(t_cell) and t_cell | float < 12 and v_bat > 40 and 30 * v_bat < lim_c -%}
-                  {%- set lim_c = 30 * v_bat -%}
-                  {%- set ns_p.cold = ns_p.cold + ['M' ~ i] -%}
+                {%- set soc = states('sensor.marstek_m' ~ i ~ '_battery_state_of_charge') | float(-1) -%}
+                {%- set rows = namespace(c=-1, d=-1) -%}
+                {%- if is_number(t_hi) and v_bat > 40 and soc >= 0 -%}
+                  {%- set th = t_hi | float -%}
+                  {%- for bt in [bt_c, bt_d] -%}
+                    {%- set last = bt.t | length - 1 -%}
+                    {%- set col = ([bt.s | select('lt', soc) | list | length, 10] | min) if bt is sameas bt_c
+                        else ([[(bt.s | select('lt', soc) | list | length) - 1, 0] | max, 10] | min) -%}
+                    {%- set a_now = states('sensor.marstek_m' ~ i ~ '_battery_'
+                        ~ ('charge' if bt is sameas bt_c else 'discharge') ~ '_current_limit') | float(-1) -%}
+                    {%- set r_lo = [bt.t | select('lt', th - 1) | list | length, last] | min -%}
+                    {%- set r_hi = [bt.t | select('lt', th + 3.5) | list | length, last] | min -%}
+                    {%- set fit = range(r_lo, r_hi + 1) | select('in', range(last + 1)) | list -%}
+                    {%- set ns_r = namespace(r=none) -%}
+                    {%- for r in fit if ns_r.r is none and bt.m[r][col] == a_now -%}
+                      {%- set ns_r.r = r -%}
+                    {%- endfor -%}
+                    {%- set r = ns_r.r if ns_r.r is not none
+                        else [bt.t | select('lt', th) | list | length, last] | min -%}
+                    {%- if bt is sameas bt_c -%}
+                      {%- set rows.c = r -%}
+                    {%- else -%}
+                      {%- set rows.d = r -%}
+                    {%- endif -%}
+                  {%- endfor -%}
                 {%- endif -%}
-                {%- set ns_p.c = ns_p.c + lim_c -%}
-                {%- set ns_p.max_c = [ns_p.max_c, lim_c] | max -%}
-                {%- set ns_p.d = ns_p.d
-                    + (pl_d[k] if k in pl_d else (lk_d[k] if k in lk_d else (rd if rd > 50 else 2500))) | float(0) -%}
+                {%- set ns_p.bats = ns_p.bats + [{
+                    'i': i, 'lc': lim_c, 'ld': lim_d, 'rc': rows.c, 'rd': rows.d, 'v': v_bat,
+                    'oc': states('input_number.hba_marstek_m' ~ i ~ '_max_charge_power') | float(lim_c),
+                    'od': states('input_number.hba_marstek_m' ~ i ~ '_max_discharge_power') | float(lim_d),
+                    'soc': soc,
+                    'lo': states('input_number.hba_marstek_m' ~ i ~ '_discharging_cutoff_capacity') | float(13),
+                    'hi': states('input_number.hba_marstek_m' ~ i ~ '_charging_cutoff_capacity') | float(100)}] -%}
               {%- endfor -%}
-              {%- set pc = ns_p.c / 1000 -%}
-              {%- set pd = ns_p.d / 1000 -%}
+              {#- Predicted cell temperature (EXPERIMENTAL, user 2026-11-24; off while
+                  input_text.hba_strategy_planned_battery_room_temp_entity_id is empty). Why: on a cold night
+                  the cells start in a low row (0-5 degC: 10 A) and warm up while charging; with the row of now
+                  kept for every later slot the plan spreads the charge over too many hours or gives up part
+                  of it. Per later slot and energy level, each battery's warmest cell is expected at
+                    idle: room + (cell now - room) x e^(-0.186 x hours from now)
+                    + 3.81 degC per kWh (AC) above the stored energy of now, x e^(-0.186 x half the hours ahead)
+                  (per battery, fitted on prod 2026-11-22..24: tests/bms_limit/warming_per_kwh.py and
+                  garage_vs_cells.py; 3.81 degC per kWh charging, cooling toward the room with a time constant
+                  of ~5.4 h; the charge taken as spread evenly from now to the slot). Only energy above now
+                  counts: a level can only be reached by charging from here, so the warmth is never more than
+                  the plan's own charging gives. In the evening before a Sell this counts less than it will be
+                  (as before this feature); at the low point (re-plans at least every hour) it fits the night.
+                  Warmth from discharging (3.74 per kWh) is left out. Dev tests 2026-11-24: the warmth of a
+                  first plan given to a second one dropped the hours that gave it (charge 02-05 h at 10 A ->
+                  all at 05 h at 30 A); warmth from the low point of the plan in force flipped between two
+                  plans at every re-plan.
+                  Rows change like the BMS does (prod 11-22..24): up 0.75 degC above a boundary, down 3.5
+                  below it, from the row of now. A slot with other rows than now gets its own power per level
+                  (cell.at: slot -> key, cell.rows: key -> per level the rows per battery). -#}
+              {%- set kb = namespace(k=[]) -%}
+              {%- for bt in ns_p.bats -%}
+                {%- set kb.k = kb.k + [bt.rc ~ '.' ~ bt.rd] -%}
+              {%- endfor -%}
+              {#- combo0 = the rows of now; key0 = its set of powers (later keys: p1, p2 ...) -#}
+              {%- set combo0 = kb.k | join('/') -%}
+              {%- set key0 = 'p0' -%}
+              {%- set room_e = states('input_text.hba_strategy_planned_battery_room_temp_entity_id') | trim -%}
+              {%- set room_t = states(room_e) if room_e not in ['', 'unknown', 'unavailable'] else 'none' -%}
+              {%- set cbats = ns_p.bats | selectattr('rc', 'ge', 0) | list -%}
+              {#- cell.lv: slot -> rows per level (a combo string per level: 'charge.discharge' row per battery,
+                  joined by '/'); cell.tk: slot -> warmest cell per level; memo: battery + temperature in 0.1
+                  degC -> its rows (the same rows come back for many slots and levels) -#}
+              {%- set cell = namespace(at={}, lv={}, tk={}, on=false, memo={}) -%}
+              {%- if is_number(room_t) and cbats | length > 0 -%}
+                {%- set cell.on = true -%}
+                {%- set tr = room_t | float -%}
+                {%- set nb = cbats | length -%}
+                {%- set nc = bt_c.t | length - 1 -%}
+                {%- set nd = bt_d.t | length - 1 -%}
+                {%- set tcell = namespace(d={}) -%}
+                {%- for bt in cbats -%}
+                  {%- set tcell.d = tcell.d | combine({bt.i | string:
+                      states('sensor.marstek_m' ~ bt.i ~ '_max_cell_temperature') | float(tr)}) -%}
+                {%- endfor -%}
+                {%- set c_ts = marks | select('mapping') | map(attribute='start') | map('as_timestamp', 0)
+                    | map('int') | select('gt', now_slot) | sort | list -%}
+                {%- for ts in c_ts -%}
+                  {%- set dt = (ts - now_ts) / 3600 -%}
+                  {%- set f = 2.718282 ** (-0.186 * dt / 2) -%}
+                  {%- set g0 = 2.718282 ** (-0.186 * dt) -%}
+                  {#- levels at or below the energy of now have no warmth: one combo for all of them -#}
+                  {%- set lv = namespace(key=[], tk=[], k0=none, t0=none) -%}
+                  {%- for k in range(K) -%}
+                    {%- set warm = 3.81 * ([k * dE - e_now, 0] | max) / ec / nb * f -%}
+                    {%- if warm == 0 and lv.k0 is not none -%}
+                      {%- set lv.key = lv.key + [lv.k0] -%}
+                      {%- set lv.tk = lv.tk + [lv.t0] -%}
+                    {%- else -%}
+                      {%- set rk = namespace(key=[], t=-99) -%}
+                      {%- for bt in ns_p.bats -%}
+                        {%- if bt.rc >= 0 -%}
+                          {%- set T = tr + (tcell.d[bt.i | string] - tr) * g0 + warm -%}
+                          {%- set mk = bt.i ~ ':' ~ (T * 10) | round(0) | int -%}
+                          {%- if mk not in cell.memo -%}
+                            {%- set Tq = ((T * 10) | round(0)) / 10 -%}
+                            {%- set cell.memo = cell.memo | combine({mk:
+                                ([[bt.rc, [bt_c.t | select('lt', Tq - 0.75) | list | length, nc] | min] | max,
+                                  [bt_c.t | select('lt', Tq + 3.5) | list | length, nc] | min] | min | string)
+                                ~ '.' ~ ([[bt.rd, [bt_d.t | select('lt', Tq - 0.75) | list | length, nd] | min] | max,
+                                  [bt_d.t | select('lt', Tq + 3.5) | list | length, nd] | min] | min | string)}) -%}
+                          {%- endif -%}
+                          {%- set rk.key = rk.key + [cell.memo[mk]] -%}
+                          {%- set rk.t = [rk.t, T] | max -%}
+                        {%- else -%}
+                          {%- set rk.key = rk.key + [bt.rc ~ '.' ~ bt.rd] -%}
+                        {%- endif -%}
+                      {%- endfor -%}
+                      {%- set cmb = rk.key | join('/') -%}
+                      {%- set lv.key = lv.key + [cmb] -%}
+                      {%- set lv.tk = lv.tk + [rk.t | round(1)] -%}
+                      {%- if warm == 0 -%}
+                        {%- set lv.k0 = cmb -%}
+                        {%- set lv.t0 = rk.t | round(1) -%}
+                      {%- endif -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                  {%- set cell.tk = cell.tk | combine({ts | string: lv.tk}) -%}
+                  {%- if lv.key | reject('eq', combo0) | list | length > 0 -%}
+                    {%- set cell.lv = cell.lv | combine({ts | string: lv.key}) -%}
+                  {%- endif -%}
+                {%- endfor -%}
+              {%- endif -%}
+              {#- Max charge / discharge power (W) per energy level (lvl -1 = now, each battery at its own SoC):
+                  per battery the lower of its share and the BMS table x voltage; with the BMS share on, a
+                  power group gets the lower of its max and the sum of its batteries' own max capped by the
+                  BMS (hba_helpers.yaml, BMS shortfall), else each battery its own share -#}
+              {#- Worked out once per energy level and set of rows (job 'k|combo'): the rows of now at every
+                  level (and lvl -1 = now, each battery at its own SoC), plus each predicted level that has
+                  other rows -#}
+              {%- set jobs = namespace(l=['-1|' ~ combo0], seen={}) -%}
+              {%- for k in range(K) -%}
+                {%- set jobs.l = jobs.l + [k ~ '|' ~ combo0] -%}
+              {%- endfor -%}
+              {%- for ts in cell.lv -%}
+                {%- for cmb in cell.lv[ts] -%}
+                  {%- set jk = loop.index0 ~ '|' ~ cmb -%}
+                  {%- if cmb != combo0 and jk not in jobs.seen -%}
+                    {%- set jobs.seen = jobs.seen | combine({jk: 1}) -%}
+                    {%- set jobs.l = jobs.l + [jk] -%}
+                  {%- endif -%}
+                {%- endfor -%}
+              {%- endfor -%}
+              {%- set pw = namespace(d={}) -%}
+              {%- for jk in jobs.l -%}
+                {%- set lvl = jk.split('|')[0] | int -%}
+                {%- set cmb = jk.split('|')[1] -%}
+                {%- set rws = cmb.split('/') -%}
+                {%- set w = namespace(c={}, d={}) -%}
+                {%- for bt in ns_p.bats -%}
+                  {%- set s = bt.soc if lvl < 0 else bt.lo + (bt.hi - bt.lo) * lvl / ([K - 1, 1] | max) -%}
+                  {%- set rr = rws[loop.index0].split('.') | map('int') | list -%}
+                  {%- set cc_a = bt_c.m[rr[0]][[bt_c.s | select('lt', s) | list | length, 10] | min]
+                      if rr[0] >= 0 else none -%}
+                  {%- set cd_a = bt_d.m[rr[1]][[[(bt_d.s | select('lt', s) | list | length) - 1, 0] | max, 10] | min]
+                      if rr[1] >= 0 else none -%}
+                  {%- set w.c = w.c | combine({bt.i | string: cc_a * bt.v if cc_a is not none else 1e9}) -%}
+                  {%- set w.d = w.d | combine({bt.i | string: cd_a * bt.v if cd_a is not none else 1e9}) -%}
+                {%- endfor -%}
+                {%- set tot = namespace(c=0, d=0, done=[]) -%}
+                {%- if share -%}
+                  {%- for G in pgroups -%}
+                    {%- set mem = (pgroups[G].members | default([])) | map('int') | list -%}
+                    {%- set g = namespace(c=0, d=0) -%}
+                    {%- for bt in ns_p.bats if bt.i in mem -%}
+                      {%- set g.c = g.c + [bt.oc, w.c[bt.i | string]] | min -%}
+                      {%- set g.d = g.d + [bt.od, w.d[bt.i | string]] | min -%}
+                    {%- endfor -%}
+                    {%- set mp = pgroups[G].max_power | default(0) | float(0) -%}
+                    {%- set tot.c = tot.c + ([g.c, mp] | min if mp > 0 else g.c) -%}
+                    {%- set tot.d = tot.d + ([g.d, mp] | min if mp > 0 else g.d) -%}
+                    {%- set tot.done = tot.done + mem -%}
+                  {%- endfor -%}
+                {%- endif -%}
+                {%- for bt in ns_p.bats if bt.i not in tot.done -%}
+                  {%- set tot.c = tot.c + [bt.lc, w.c[bt.i | string]] | min -%}
+                  {%- set tot.d = tot.d + [bt.ld, w.d[bt.i | string]] | min -%}
+                {%- endfor -%}
+                {%- if lvl < 0 -%}
+                  {%- for bt in ns_p.bats -%}
+                    {%- set bw = [bt.lc, w.c[bt.i | string]] | min -%}
+                    {%- set ns_p.max_c = [ns_p.max_c, bw] | max -%}
+                    {%- if bw < bt.lc -%}
+                      {%- set ns_p.cold = ns_p.cold + ['M' ~ bt.i] -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                {%- else -%}
+                  {%- set pw.d = pw.d | combine({jk: [tot.c / 1000, tot.d / 1000]}) -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {#- Power per level of now (key0), then per predicted slot; slots with the same powers share a key -#}
+              {%- set pl = namespace(c=[], d=[]) -%}
+              {%- for k in range(K) -%}
+                {%- set pl.c = pl.c + [pw.d[k ~ '|' ~ combo0][0]] -%}
+                {%- set pl.d = pl.d + [pw.d[k ~ '|' ~ combo0][1]] -%}
+              {%- endfor -%}
+              {%- set ns_p.plc = {key0: pl.c} -%}
+              {%- set ns_p.pld = {key0: pl.d} -%}
+              {%- set sigs = namespace(d={(pl.c + pl.d) | join(','): key0}) -%}
+              {%- for ts in cell.lv -%}
+                {%- set pl = namespace(c=[], d=[]) -%}
+                {%- for cmb in cell.lv[ts] -%}
+                  {%- set pl.c = pl.c + [pw.d[loop.index0 ~ '|' ~ cmb][0]] -%}
+                  {%- set pl.d = pl.d + [pw.d[loop.index0 ~ '|' ~ cmb][1]] -%}
+                {%- endfor -%}
+                {%- set sg = (pl.c + pl.d) | join(',') -%}
+                {%- if sg not in sigs.d -%}
+                  {%- set pk = 'p' ~ (sigs.d | length) -%}
+                  {%- set sigs.d = sigs.d | combine({sg: pk}) -%}
+                  {%- set ns_p.plc = ns_p.plc | combine({pk: pl.c}) -%}
+                  {%- set ns_p.pld = ns_p.pld | combine({pk: pl.d}) -%}
+                {%- endif -%}
+                {%- if sigs.d[sg] != key0 -%}
+                  {%- set cell.at = cell.at | combine({ts: sigs.d[sg]}) -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {%- set ns_p.lc = ns_p.plc[key0] -%}
+              {%- set ns_p.ld = ns_p.pld[key0] -%}
+              {#- pc / pd: the most any level allows (the ceiling of a slot; the level decides in the plan) -#}
+              {%- set pc = ns_p.lc | max -%}
+              {%- set pd = ns_p.ld | max -%}
               {%- set wear = states('input_number.hba_strategy_planned_wear_cost') | float(0) -%}
+              {#- Covering the house at break-even (user 2026-12-02): in the choice, wear does not count on
+                  what the battery gives the house (cw, per option below), so Zero import / Self-consumption
+                  wins over Full stop as soon as a stored kWh saves more than it is worth later. Why: prod
+                  12-02 17-20 h at buy 0.500-0.509 planned Full stop with wear 0.01, while covering gained
+                  ~1 ct/kWh before wear; Zero import also covers what the house uses above the forecast.
+                  Measured 12-02: the batteries run at 91-92 % (DC to AC) at evening house loads against
+                  92.2 % at Sell power, so the house cover costs no extra efficiency (night ~400-500 W:
+                  90.3 %). The plan's cost (imm) keeps the full wear. -#}
               {%- set rmin = [states('input_number.hba_strategy_planned_reserve') | float(0), emax] | min -%}
               {%- set margin = states('input_number.hba_strategy_planned_house_margin') | float(0) / 100 -%}
               {%- set deduct = states('input_number.hba_strategy_planned_sell_deduction') | float(0) -%}
@@ -825,6 +1143,14 @@ template:
                   'Charge': 0.0005, 'Sell': 0.0005, 'Car': 0.0005} -%}
               {%- set eps_dark = {'Self-consumption': 0, 'Full stop': 0.0001, 'Zero import': 0.0002,
                   'Charge PV': 0.0003, 'Charge': 0.0005, 'Sell': 0.0005, 'Car': 0.0005} -%}
+              {#- Waiting cost of grid charging (user 2026-12-01): 0.15 ct per kWh charged from the grid for
+                  every hour after now, in the choice only (not in the plan's cost). Why: prod plan 12-01 for the
+                  night of 12-02 spread the Charge over 00-04 h at 0.338-0.342 (equal on paper) and stopped
+                  after 20 min in 01 h, so the last kWh fell in the hours where cold cells above 70 % SoC take
+                  only 15 A / 10 A. Charging early leaves time to catch up if the BMS is slower than planned and
+                  warms the cells sooner; a later hour now has to be cheaper by 0.15 ct per hour of waiting
+                  (3 h: 0.45 ct). Only grid energy into the battery (Charge above the sun) pays it. -#}
+              {%- set late = 0.0015 -%}
               {%- if marks | length == 0 -%}
                 {{ {'plan': [], 'status': 'No price data', 'made': now().isoformat(), 'reason': replan,
                     'eta': (eta * 100) | round(1)} | tojson }}
@@ -897,8 +1223,9 @@ template:
                         'ts': ts, 'b': b, 's': s, 'h': h,
                         'sun': ns_s.kwh, 'load': lw * h, 'up': up,
                         'd': ns_s.d + lm * ([h - ns_s.cov, 0] | max), 'u': ns_s.u,
-                        'pc': ([pc_now, pc] | min) if first else pc,
-                        'pd': ([pd_now, pd] | min) if first else pd}] -%}
+                        'pc': ([pc_now, pc] | min) if first else ns_p.plc[cell.at.get(ts | string, key0)] | max,
+                        'pd': ([pd_now, pd] | min) if first else ns_p.pld[cell.at.get(ts | string, key0)] | max,
+                        'pk': key0 if first else cell.at.get(ts | string, key0)}] -%}
                   {%- endif -%}
                 {%- endfor -%}
                 {%- set slots = ns_in.slots | sort(attribute='ts') -%}
@@ -1293,15 +1620,51 @@ template:
                   {{ {'plan': [], 'status': 'No price data', 'made': now().isoformat(), 'reason': replan,
                       'eta': (eta * 100) | round(1)} | tojson }}
                 {%- else -%}
-                  {#- ── Energy levels, and the value of energy left at the end ── -#}
-                  {#- Energy levels: input_number.hba_strategy_planned_energy_step (0 = auto, 20 steps);
-                      the step divides the usable energy evenly, 4..100 steps. The time grows with the
-                      square of the levels (the partial Charge / Sell targets): dev box, 25 slots, 41 levels
-                      0.7 s, 61 1.6 s, 91 2.9 s (2026-11-04) -- it blocks HA that long. The dashboard shows
-                      the real step and an estimate from the last plan's time. -#}
-                  {%- set est = states('input_number.hba_strategy_planned_energy_step') | float(0) -%}
-                  {%- set K = ([[(emax / est) | round(0, 'ceil') | int, 4] | max, 100] | min if est > 0 else 20) + 1 -%}
-                  {%- set dE = emax / (K - 1) -%}
+                  {#- ── Energy levels (K, dE: see the power limits above), value of energy left at the end ── -#}
+                  {#- What a slot can charge / discharge (AC kWh) from each energy level, with the power of the
+                      levels it passes (ns_p.lc / ns_p.ld): e.g. 10-15 degC, 65 % SoC: 70 A to 70 %, then 30 A.
+                      tc[k] = hours to charge from level 0 to k, td[k] = hours to discharge from k to 0; a slot
+                      of h hours from level k reaches the level whose time is h further (two pointers, linear
+                      between levels). One table for the normal slot length, one for the running slot. -#}
+                  {%- set reach = namespace(c={}, d={}) -%}
+                  {#- one pair of tables per set of rows (key: rows '@' slot hours); the running slot always
+                      has the rows of now -#}
+                  {%- for pk in ns_p.plc -%}
+                    {%- set lc_ = ns_p.plc[pk] -%}
+                    {%- set ld_ = ns_p.pld[pk] -%}
+                    {%- set rt = namespace(tc=[0], td=[0]) -%}
+                    {%- for k in range(K - 1) -%}
+                      {%- set rt.tc = rt.tc + [rt.tc[-1] + (dE / (ec * lc_[k]) if lc_[k] > 0.01 else 1e6)] -%}
+                      {%- set rt.td = rt.td + [rt.td[-1]
+                          + (dE * ed / ld_[k + 1] if ld_[k + 1] > 0.01 else 1e6)] -%}
+                    {%- endfor -%}
+                    {%- for hh in ([step / 3600, slots[0].h] if pk == key0 else [step / 3600]) | unique -%}
+                      {#- at most this many levels per slot (pointer steps per level), from the ceiling pc / pd -#}
+                      {%- set n_c = ((lc_ | max) * hh * ec / dE) | round(0, 'ceil') | int + 2 -%}
+                      {%- set n_d = ((ld_ | max) * hh / ed / dE) | round(0, 'ceil') | int + 2 -%}
+                      {%- set rc_ = namespace(l=[], j=0) -%}
+                      {%- for k in range(K) -%}
+                        {%- set rc_.j = [rc_.j, k] | max -%}
+                        {%- for x in range(n_c) if rc_.j < K - 1 and rt.tc[rc_.j + 1] <= rt.tc[k] + hh -%}
+                          {%- set rc_.j = rc_.j + 1 -%}
+                        {%- endfor -%}
+                        {%- set f = ([(rt.tc[k] + hh - rt.tc[rc_.j]) / (rt.tc[rc_.j + 1] - rt.tc[rc_.j]), 1] | min)
+                            if rc_.j < K - 1 else 0 -%}
+                        {%- set rc_.l = rc_.l + [(rc_.j - k + f) * dE / ec] -%}
+                      {%- endfor -%}
+                      {%- set rd_ = namespace(l=[], j=0) -%}
+                      {%- for k in range(K) -%}
+                        {%- for x in range(n_d) if rd_.j < k and rt.td[k] - rt.td[rd_.j] > hh -%}
+                          {%- set rd_.j = rd_.j + 1 -%}
+                        {%- endfor -%}
+                        {%- set f = ([(hh - (rt.td[k] - rt.td[rd_.j])) / (rt.td[rd_.j] - rt.td[rd_.j - 1]), 1] | min)
+                            if rd_.j > 0 else 0 -%}
+                        {%- set rd_.l = rd_.l + [(k - rd_.j + f) * dE * ed] -%}
+                      {%- endfor -%}
+                      {%- set reach.c = reach.c | combine({pk ~ '@' ~ hh: rc_.l}) -%}
+                      {%- set reach.d = reach.d | combine({pk ~ '@' ~ hh: rd_.l}) -%}
+                    {%- endfor -%}
+                  {%- endfor -%}
                   {%- set mean_b = (slots | map(attribute='b') | sum) / N -%}
                   {#- Value of energy still in the battery when the price data ends: what it will most
                       likely save -- the night after, so the LOWEST buy price in the last 12 h of the
@@ -1322,17 +1685,47 @@ template:
                     {%- set sl = slots[t] -%}
                     {%- set d = sl.d -%}
                     {%- set u = sl.u -%}
-                    {%- set cc = sl.pc * sl.h -%}
-                    {%- set cd = sl.pd * sl.h -%}
+                    {#- the reach for this slot's length (AC kWh per level), capped by the slot's power -#}
+                    {%- set r_c = reach.c[sl.pk ~ '@' ~ (sl.h if t == 0 else step / 3600)] -%}
+                    {%- set r_d = reach.d[sl.pk ~ '@' ~ (sl.h if t == 0 else step / 3600)] -%}
                     {%- set ck = sl.ck if 'cs' in sl else 1e9 -%}
                     {%- set cs_k = sl.cs if 'cs' in sl else 0 -%}
                     {%- set cg = (sl.cv - sl.s) if 'cs' in sl else 0 -%}
                     {%- set bc = sl.bc if 'bc' in sl else 0 -%}
                     {%- set bv = sl.bv if 'bc' in sl else 0 -%}
+                    {%- set ep = eps if sl.up else eps_dark -%}
+                    {%- set pen = late * ([sl.ts - now_ts, 0] | max) / 3600 -%}
+                    {#- No sun to store (u = 0): Charge PV costs the same as Full stop and Self-consumption the same
+                        as Zero import, apart from the tie-breaker. Only the lowest cost counts here, so the twin
+                        with the higher tie-breaker is left out (the forward pass still weighs all of them). -#}
                     {%- set acts_t = acts + (['Car'] if 'bc' in sl else []) -%}
+                    {%- set acts_t = acts_t if u > 0
+                        else acts_t | reject('eq', 'Zero import')
+                          | reject('eq', 'Full stop' if ep['Charge PV'] < ep['Full stop'] else 'Charge PV') | list -%}
+                    {#- Partial Charge / Sell targets (j = a level in between): the cost is a straight line in j
+                        plus the value table at j, so per slot one list per direction (wl.c, wl.s) and the best
+                        target of a level is the lowest entry of a slice of it (one min instead of a loop over j).
+                        Charge in between: ch = (j x dE - E) / ec > u, so all of net = d - u + ch is imported,
+                        and ch - u pays the waiting cost (pen = late x hours from now):
+                          v = (d - u - E / ec) x b - (u + E / ec) x pen + eps + [V[j] + j x dE x (b + pen) / ec]
+                        Sell in between: dis = (E - j x dE) x ed > d, so dis - d + u is exported, the sun exported
+                        is u, nothing is imported:
+                          v = -(E x ed + u - d) x s - sun into the car + wear x E x ed + msp x (E x ed - d) + eps
+                              + [V[j] + j x dE x ed x (s - wear - msp)]
+                        Car in between keeps the loop (its 0.7 kWh minimum is an exact threshold per j). -#}
+                    {%- set wl = namespace(c=[], s=[]) -%}
+                    {%- for k in range(K) -%}
+                      {%- set wl.c = wl.c + [ns.V[k] + k * dE * (sl.b + pen) / ec] -%}
+                      {%- set wl.s = wl.s + [ns.V[k] + k * dE * ed * (sl.s - wear - msp)] -%}
+                    {%- endfor -%}
+                    {%- set cs_u = (([u, cs_k] | min) * cg if u >= ck else 0) -%}
+                    {%- set pch = sl.pc * sl.h -%}
+                    {%- set pdh = sl.pd * sl.h -%}
                     {%- set nv = namespace(V=[]) -%}
                     {%- for k in range(K) -%}
                       {%- set E = k * dE -%}
+                      {%- set cc = [pch, r_c[k]] | min -%}
+                      {%- set cd = [pdh, r_d[k]] | min -%}
                       {%- set room = ([emax - E, 0] | max) / ec -%}
                       {%- set av = ([E - rmin, 0] | max) * ed -%}
                       {%- set best = namespace(v=1e9) -%}
@@ -1356,7 +1749,7 @@ template:
                             else ((range(((E + u * ec) / dE + 0.02) | round(0, 'ceil') | int,
                                          ((E + ch0 * ec) / dE - 0.02) | round(0, 'ceil') | int) | list)
                                   if a == 'Charge' else []) -%}
-                        {%- for j in [-1] + js -%}
+                        {%- for j in [-1] + (js if a == 'Car' else []) -%}
                           {%- set ch = ch0 if j < 0 else (((j * dE - E) / ec) if a == 'Charge' else 0) -%}
                           {%- set dis = dis0 if j < 0 else (((E - j * dE) * ed) if a in ['Sell', 'Car'] else 0) -%}
                           {%- set bk = ([dis - d, 0] | max) if a == 'Car' else 0 -%}
@@ -1366,6 +1759,7 @@ template:
                           {%- set i = [x | int, K - 2] | min -%}
                           {%- set f = x - i -%}
                           {%- set sx = [[-net, u - ch] | min, 0] | max -%}
+                          {%- set cw = wear * ([dis, d] | min) if a in ['Self-consumption', 'Zero import'] else 0 -%}
                           {#- E2 = where this option ends; x = that as a level number, between level i and i + 1
                               (f = how far towards i + 1). sx = sun exported.
                               v = the cost of the option, one term per line:
@@ -1374,7 +1768,9 @@ template:
                                 what the exported sun is worth more in the car (cs)
                                 battery energy into the car (bk), at its value (bv)
                                 wear per kWh discharged
+                                minus that wear on what goes to the house (cw, see wear)
                                 minimum sell profit on what the batteries export
+                                waiting cost of grid charging (pen, see late)
                                 tie-breaker
                                 the value table at E2 = the cost of all later slots from there -#}
                           {%- set v = ([net, 0] | max) * sl.b
@@ -1382,8 +1778,10 @@ template:
                               - (([sx, cs_k] | min) * cg if sx >= ck else 0)
                               - bk * bv
                               + wear * dis
+                              - cw
                               + msp * ([dis - d - bk, 0] | max)
-                              + (eps if sl.up else eps_dark)[a]
+                              + pen * ([ch - u, 0] | max)
+                              + ep[a]
                               + ns.V[i] * (1 - f) + ns.V[i + 1] * f -%}
                           {#- Car only with at least 0.7 kWh per hour into the car (1e9 = never chosen): the
                               same limit as for offering a slot to the car (half the hour at the car's
@@ -1395,6 +1793,21 @@ template:
                             {%- set best.v = v -%}
                           {%- endif -%}
                         {%- endfor -%}
+                        {%- if js and a == 'Charge' -%}
+                          {%- set v = (d - u - E / ec) * sl.b
+                              - (u + E / ec) * pen
+                              + ep[a]
+                              + (wl.c[js[0]:js[-1] + 1] | min) -%}
+                          {%- if v < best.v -%}
+                            {%- set best.v = v -%}
+                          {%- endif -%}
+                        {%- elif js and a == 'Sell' -%}
+                          {%- set v = -(E * ed + u - d) * sl.s - cs_u + wear * E * ed + msp * (E * ed - d) + ep[a]
+                              + (wl.s[js[0]:js[-1] + 1] | min) -%}
+                          {%- if v < best.v -%}
+                            {%- set best.v = v -%}
+                          {%- endif -%}
+                        {%- endif -%}
                       {%- endfor -%}
                       {%- set nv.V = nv.V + [best.v] -%}
                     {%- endfor -%}
@@ -1417,12 +1830,17 @@ template:
                     {%- set V = ns.Vs[t + 1] -%}
                     {%- set d = sl.d -%}
                     {%- set u = sl.u -%}
-                    {%- set cc = sl.pc * sl.h -%}
-                    {%- set cd = sl.pd * sl.h -%}
+                    {%- set E = fw.E -%}
+                    {%- set kE = [[(E / dE) | round(0) | int, 0] | max, K - 1] | min -%}
+                    {%- set hk = sl.pk ~ '@' ~ (sl.h if t == 0 else step / 3600) -%}
+                    {%- set cc = [sl.pc * sl.h, reach.c[hk][kE]] | min -%}
+                    {%- set cd = [sl.pd * sl.h, reach.d[hk][kE]] | min -%}
+                    {%- set pen = late * ([sl.ts - now_ts, 0] | max) / 3600 -%}
+                    {#- bms_kw = the average charge power the BMS allows over this slot from here (AC kW) -#}
+                    {%- set bms_kw = cc / ([sl.h, 0.01] | max) -%}
                     {%- set ck = sl.ck if 'cs' in sl else 1e9 -%}
                     {%- set cs_k = sl.cs if 'cs' in sl else 0 -%}
                     {%- set cg = (sl.cv - sl.s) if 'cs' in sl else 0 -%}
-                    {%- set E = fw.E -%}
                     {%- set room = ([emax - E, 0] | max) / ec -%}
                     {%- set av = ([E - rmin, 0] | max) * ed -%}
                     {%- set bc = ([sl.bc, ([E - fw.gb, 0] | max) * ed] | min if grid_off else sl.bc) if 'bc' in sl
@@ -1484,16 +1902,20 @@ template:
                         {%- set i = [x | int, K - 2] | min -%}
                         {%- set f = x - i -%}
                         {%- set sx = [[-net, u - ch] | min, 0] | max -%}
+                        {%- set cw = wear * ([dis, d] | min) if a in ['Self-consumption', 'Zero import'] else 0 -%}
                         {%- set to_car = ([sx, cs_k] | min) if sx >= ck else 0 -%}
-                        {#- imm = the cost in this slot alone (the same terms as in the backward pass); v adds the
-                            minimum sell profit, the tie-breaker and the value table at E2 -#}
+                        {#- imm = the cost in this slot alone (the same terms as in the backward pass); v takes off
+                            the wear on the house cover (cw) and adds the minimum sell profit, the waiting cost,
+                            the tie-breaker and the value table at E2 -#}
                         {%- set imm = ([net, 0] | max) * sl.b
                             - ([-net, 0] | max) * sl.s
                             - to_car * cg
                             - bk * bv
                             + wear * dis -%}
                         {%- set v = imm
+                            - cw
                             + msp * ([dis - d - bk, 0] | max)
+                            + pen * ([ch - u, 0] | max)
                             + tie[a]
                             + V[i] * (1 - f) + V[i + 1] * f -%}
                         {%- set v = v if a != 'Car' or bk >= 0.7 * sl.h - 0.01 else 1e9 -%}
@@ -1522,8 +1944,10 @@ template:
                       {%- endfor -%}
                     {%- endfor -%}
                     {#- Name what the battery does (user 2026-11-04). Nothing in and nothing out: all hold
-                        options are the same, so Charge PV when the sun is up, storing is worth it and
-                        there is room, else Full stop -- never Charge PV at night, never Zero import /
+                        options are the same, so Charge PV when the sun is up and storing is worth it,
+                        also with a full battery (user 2026-11-23: Full stop only when it is worth more,
+                        e.g. the sun exported earns more; Charge PV refills what a load takes out), else
+                        Full stop -- never Charge PV at night, never Zero import /
                         Self-consumption on an empty battery. The running slot keeps the hold strategy
                         it was planned with (e.g. Zero import that ran empty, which stops by itself), so
                         a re-plan does not rename the hour. Replaces "empty = Self-consumption" (10-29).
@@ -1543,7 +1967,7 @@ template:
                           | selectattr('ts', 'eq', sl.ts) | first | default(none)
                           if t == 0 else none -%}
                       {%- set na = pr.a if pr is mapping and pr.a in holds
-                                   else ((('Self-consumption' if cover else 'Charge PV') if store and room > 0.05
+                                   else ((('Self-consumption' if cover else 'Charge PV') if store
                                        else ('Zero import' if cover else 'Full stop'))) -%}
                       {%- if na != best.a -%}
                         {%- if best.alt == na -%}
@@ -1569,7 +1993,10 @@ template:
                               * ([ns_p.max_c, 500] | max),
                             sl.pc * 1000
                           ] | min) / 1000 -%}
-                      {%- set fr = ([1 - (([best.E2 - E, 0] | max) / ec / ([pw_kw, 0.05] | max))
+                      {#- The Charge runs at pw or at what the BMS allows, whichever is lower (cold cells above
+                          70 % SoC: 15 A / 10 A, prod plan 12-01 showed "Full stop from ~03:40" for a Charge
+                          that needed the whole hour) -#}
+                      {%- set fr = ([1 - (([best.E2 - E, 0] | max) / ec / ([[pw_kw, bms_kw] | min, 0.05] | max))
                                         / ([sl.h, 0.01] | max), 0] | max)
                           if best.a == 'Charge' else 0.5 -%}
                       {%- if fr > 0.05 -%}
@@ -1588,10 +2015,10 @@ template:
                           {%- set i = [x | int, K - 2] | min -%}
                           {%- set f = x - i -%}
                           {%- set sx = [[-net, u * fr - ch] | min, 0] | max -%}
+                          {#- No wear here: a house strategy only discharges for the house (cw, see wear) -#}
                           {%- set v = ([net, 0] | max) * sl.b
                               - ([-net, 0] | max) * sl.s
                               - (([sx, cs_k * fr] | min) * cg if sx >= ck * fr else 0)
-                              + wear * dis
                               + tie[a]
                               + V[i] * (1 - f) + V[i + 1] * f -%}
                           {%- if v < th.v -%}
@@ -1603,7 +2030,7 @@ template:
                         {%- endfor -%}
                         {%- set cover1 = sl.up and av1 > 0.05 and slope / ed + wear < sl.b and not car_h -%}
                         {%- set then_a = th.a if th.dis >= 0.01 or th.ch >= 0.01
-                            else ((('Self-consumption' if cover1 else 'Charge PV') if store and room1 > 0.05
+                            else ((('Self-consumption' if cover1 else 'Charge PV') if store
                                    else ('Zero import' if cover1 else 'Full stop'))) -%}
                       {%- endif -%}
                     {%- endif -%}
@@ -1661,7 +2088,7 @@ template:
                       {%- set need_w = ([best.E2 - E, 0] | max) / ec / ([sl.h, 0.01] | max) * 1100 -%}
                       {%- set rw = rw | combine({'pw': (
                           [([(need_w / bat_w) | round(0, 'ceil'), 1] | max) * bat_w, sl.pc * 1000] | min
-                          ) | round(0) | int}) -%}
+                          ) | round(0) | int, 'ckw': bms_kw | round(2)}) -%}
                     {%- endif -%}
                     {%- if 'ev' in sl -%}
                       {%- set rw = rw | combine({'ev': sl.ev | round(1), 'ev_lim': sl.ev_lim}) -%}
@@ -1757,8 +2184,10 @@ template:
                   {%- for sl in slots -%}
                     {%- set d = sl.d -%}
                     {%- set u = sl.u -%}
-                    {%- set ch = [u, sl.pc * sl.h, ([emax - sc.E, 0] | max) / ec] | min -%}
-                    {%- set dis = [d, sl.pd * sl.h, ([sc.E - rmin, 0] | max) * ed] | min -%}
+                    {%- set kE = [[(sc.E / dE) | round(0) | int, 0] | max, K - 1] | min -%}
+                    {%- set hk = sl.pk ~ '@' ~ (sl.h if loop.first else step / 3600) -%}
+                    {%- set ch = [u, sl.pc * sl.h, reach.c[hk][kE], ([emax - sc.E, 0] | max) / ec] | min -%}
+                    {%- set dis = [d, sl.pd * sl.h, reach.d[hk][kE], ([sc.E - rmin, 0] | max) * ed] | min -%}
                     {%- set net = d - u + ch - dis -%}
                     {%- set sx = [[-net, u - ch] | min, 0] | max -%}
                     {%- set sc.cost = sc.cost
@@ -1770,6 +2199,23 @@ template:
                   {%- endfor -%}
                   {%- set plan_total = fw.cost - fw.E * endv -%}
                   {%- set sc_total = sc.cost - sc.E * endv -%}
+                  {#- Predicted cell temperature: the warmest cell expected at the start of each slot (tp) and
+                      the max charge power of all batteries there (kw, the slot's ceiling included), at the
+                      stored energy this plan has at that start (Insights, Cold batteries per hour) -#}
+                  {%- set ctp = namespace(d={}, kw={}) -%}
+                  {%- if cell.on -%}
+                    {%- for w in fw.out -%}
+                      {%- set sl = slots | selectattr('ts', 'eq', w.ts) | first | default(none) -%}
+                      {%- set kx = [[(w.e0 / dE) | round(0) | int, 0] | max, K - 1] | min -%}
+                      {%- if (w.ts | string) in cell.tk -%}
+                        {%- set ctp.d = ctp.d | combine({w.ts | string: cell.tk[w.ts | string][kx]}) -%}
+                      {%- endif -%}
+                      {%- if sl is not none -%}
+                        {%- set ctp.kw = ctp.kw | combine({w.ts | string:
+                            ([sl.pc, ns_p.plc[sl.pk][kx]] | min) | round(1)}) -%}
+                      {%- endif -%}
+                    {%- endfor -%}
+                  {%- endif -%}
                   {%- set summary = {
                       'usable': emax | round(1), 'charge_kw': pc | round(1), 'discharge_kw': pd | round(1),
                       'efficiency': (eta * 100) | round(1), 'house_w': (load_kw * 1000) | round(0) | int,
@@ -1808,6 +2254,8 @@ template:
                                        'slots': bt.at | length, 'top': bt.top | int, 'grid_off': grid_off,
                                        'grid_cut': b_over.k | round(1)}},
                       'cold': ns_p.cold,
+                      'cell': {'room': room_t | float(0), 'slots': cell.at | length, 'tp': ctp.d, 'kw': ctp.kw}
+                              if cell.on else none,
                       'calc_s': (as_timestamp(now()) - t_calc0) | round(2)} -%}
                   {{ {'plan': fw.out, 'status': 'OK', 'made': now().isoformat(), 'reason': replan,
                       'eta': (eta * 100) | round(1), 'summary': summary} | tojson }}
@@ -1822,8 +2270,11 @@ template:
       # spread Normal over 4 hours and cost more than Car first (prod 2026-11-16 23:40).
       # Both go into the summary (car cmp) for the Car section. Auto runs the cheaper one: plan cost
       # (batteries + house) + the car's grid cost + car kWh that no longer fit before the departure
-      # at the max price (else the dearest hour). Balance only when it saves more than 2 cents, so a
-      # tie does not flip the charger's behaviour at every re-plan. Car first runs as set.
+      # at the max price (else the dearest hour). Balance from 5 cents cheaper, and a plan that ran
+      # Balance keeps it until Car first is 5 cents cheaper (user 2026-11-25). Until then the rule was
+      # "more than 2 cents" at every plan: prod 11-25 the two were 0-4 cents apart and Auto switched
+      # between them 8 times in an afternoon, also during charging (each 1 % car SoC re-plans).
+      # Car first runs as set.
       # Each extra calculation stops HA for as long as the first, so only what decides is worked
       # out: the Balance plan when the setting is Auto, else only with Insights mode on; "No car"
       # only with Insights mode on (the Car section says so where the numbers are missing).
@@ -1895,8 +2346,15 @@ template:
               {%- endfor -%}
               {%- set pa = a.summary.car.prio -%}
               {%- set auto = is_state('input_select.hba_strategy_planned_car_priority', 'Auto') -%}
-              {%- set use_b = auto and b.status == 'OK' and pa == 'Car first' and b.summary.car.prio == 'Balance'
-                              and ns.x['Balance'].total < ns.x['Car first'].total - 0.02 -%}
+              {#- The choice of the previous plan (the preview keeps its own) -#}
+              {%- set prev_e = 'sensor.hba_planned_car_preview' if replan == 'preview'
+                  else 'sensor.hba_planned_strategy' -%}
+              {%- set prev = ((state_attr(prev_e, 'summary') or {}).get('car') or {}).get('prio') -%}
+              {%- set use_b = auto and b.status == 'OK' and pa == 'Car first' and b.summary.car.prio == 'Balance' -%}
+              {%- if use_b -%}
+                {%- set gain = (ns.x['Car first'].total - ns.x['Balance'].total) | round(2) -%}
+                {%- set use_b = gain >= 0.05 or (prev == 'Balance' and gain > -0.05) -%}
+              {%- endif -%}
               {%- set pick = b if use_b else a -%}
               {#- No car: batteries + house, what they store and their cost out in the same window -#}
               {%- set n = result_n if result_n is mapping else (result_n | from_json) -%}
@@ -1973,13 +2431,13 @@ template:
                 {%- set ns_d.rows = ns_d.rows + [[
                     x.ts, x.a, x.e0, x.e1, x.b, x.s, x.sun, x.load, x.c, x.alt, x.adv, x.alt_e1, x.part,
                     x.get('pw'), x.get('ev'), x.get('du'), x.r, x.get('then'), x.get('ev_lim'), x.get('ev_sun'),
-                    x.get('bev'), x.get('bal')]] -%}
+                    x.get('bev'), x.get('bal'), x.get('ckw')]] -%}
               {%- endfor -%}
               {%- set d = {'made': r.made, 'reason': r.reason, 'status': r.status, 'e_now': e_now, 'drift': drift,
                            'ledger': ledger if ledger is mapping else (ledger | from_json), 'summary': r.get('summary'),
                            'fields': ['ts', 'a', 'e0', 'e1', 'b', 's', 'sun', 'load', 'c', 'alt', 'adv',
                                       'alt_e1', 'part', 'pw', 'ev', 'du', 'r', 'then', 'ev_lim', 'ev_sun', 'bev',
-                                      'bal'],
+                                      'bal', 'ckw'],
                            'rows': ns_d.rows} -%}
               {#- Safety: stay under the recorder's 16 kB (48 slots ~ 6.5 kB, 96 ~ 12 kB): else the first
                   rows that fit, 'cut' = how many the plan had -#}
@@ -1991,22 +2449,25 @@ template:
                 {{ d | combine({'rows': ns_d.rows[:[keep, 1] | max], 'cut': ns_d.rows | length}) | tojson }}
               {%- endif -%}
             {%- else -%}{}{%- endif -%}
+      # The calculation result as a mapping (JSON text when it contains null, see above)
+      - variables:
+          res: "{{ result if result is mapping else (result | from_json) }}"
     sensor:
       - name: "HBA Planned Strategy"
         unique_id: hba_planned_strategy
         icon: mdi:calendar-clock
         # The strategy for the running slot, or why there is no plan
-        # result / history are JSON text when they contain null (not a Python literal) -> from_json
+        # history is JSON text when it contains null (not a Python literal) -> from_json; res: see above
         state: >-
-          {%- set r = result if result is mapping else (result | from_json) -%}
+          {%- set r = res -%}
           {%- set row = r.plan | selectattr('ts', 'eq', now_slot) | first | default(none) -%}
           {{ row.a if row is not none else (r.status if r.status != 'OK' else 'No plan') }}
         attributes:
-          plan: "{{ (result if result is mapping else (result | from_json)).plan }}"
+          plan: "{{ res.plan }}"
           history: "{{ history if history is sequence and history is not string else (history | from_json) }}"
-          status: "{{ (result if result is mapping else (result | from_json)).status }}"
-          plan_made: "{{ (result if result is mapping else (result | from_json)).made }}"
-          plan_reason: "{{ (result if result is mapping else (result | from_json)).reason }}"
+          status: "{{ res.status }}"
+          plan_made: "{{ res.made }}"
+          plan_reason: "{{ res.reason }}"
           plan_slot: "{{ now_slot if replan != '' else prev_slot }}"
           # Which setting caused a "settings changed" re-plan, as "<name>: old → new", for the decision log
           # (user 2026-11-23); kept while no new plan is made, empty after a re-plan for another reason
@@ -2030,9 +2491,9 @@ template:
             {{ now_slot if trigger.id == 'done'
                else state_attr('sensor.hba_planned_strategy', 'done_slot') | int(0) }}
           signature: "{{ signature }}"
-          efficiency: "{{ (result if result is mapping else (result | from_json)).eta }}"
+          efficiency: "{{ res.eta }}"
           # Assumptions + expected cost of the plan vs Self-consumption only (Insights)
-          summary: "{{ (result if result is mapping else (result | from_json)).get('summary') }}"
+          summary: "{{ res.get('summary') }}"
           drift: "{{ drift }}"
           slot_acts: "{{ slot_acts if slot_acts is mapping else (slot_acts | from_json) }}"
           # Re-plans of the last 24 h: when (t) and why (r), for Insights
@@ -2048,7 +2509,7 @@ template:
           ledger_car_grid: "{{ (ledger if ledger is mapping else (ledger | from_json)).get('g', 0) }}"
           # Stored energy the plan expects at the end of the running slot (Charge / Sell run to it)
           target_energy: >-
-            {%- set row = (result if result is mapping else (result | from_json)).plan
+            {%- set row = res.plan
                 | selectattr('ts', 'eq', now_slot) | first | default(none) -%}
             {{ row.e1 if row is not none else none }}
       # Debug copy of each new plan (see the variable debug). Between plans it keeps the last one.
@@ -2116,15 +2577,18 @@ template:
       - variables:
           car_run: "{{ car_run_ab }}"
           result: *planned_car_auto_pick
+      # The calculation result as a mapping (JSON text when it contains null, see above)
+      - variables:
+          res: "{{ result if result is mapping else (result | from_json) }}"
     sensor:
       - name: "HBA Planned Car Preview"
         unique_id: hba_planned_car_preview
         icon: mdi:car-clock
-        state: "{{ (result if result is mapping else (result | from_json)).status }}"
+        state: "{{ res.status }}"
         attributes:
-          plan: "{{ (result if result is mapping else (result | from_json)).plan }}"
-          plan_made: "{{ (result if result is mapping else (result | from_json)).made }}"
-          summary: "{{ (result if result is mapping else (result | from_json)).get('summary') }}"
+          plan: "{{ res.plan }}"
+          plan_made: "{{ res.made }}"
+          summary: "{{ res.get('summary') }}"
 
 script:
   # A new plan now, from the refresh icon in the Planned view. The plan re-makes itself on new
@@ -2177,7 +2641,8 @@ script:
             {%- else -%}
               {{ t }}
             {%- endif -%}
-          avail: "{{ states('sensor.hba_charge_available_energy') | float(0) }}"
+          # Stored energy, full latch counted as full (see e_now in the planner)
+          avail: *planned_e_now
           # Hysteresis (prod 2026-10-29 04:32-04:44: Charge <-> Charge PV every ~30 s near full).
           # Stored energy moves in steps of ~0.05 kWh (1 % SoC of one battery) and near 100 % the
           # SoC readings jump (98.9 -> 100 -> 99.0), so a 0.05 kWh margin kept crossing the target.
@@ -2186,9 +2651,11 @@ script:
           # The label is the memory -- no helper; a new slot with a clearly higher / lower target
           # resumes anyway.
           flow: "{{ states('input_text.hba_strategy_active_flow') }}"
+          # Every battery at its charge cutoff or in the full latch (sensor.hba_power_limits `full`)
           all_full: >-
             {%- set ns = namespace(full=true) -%}
-            {%- for i in range(1, (states('input_number.hba_battery_count') | int(1)) + 1) -%}
+            {%- set latch = (state_attr('sensor.hba_power_limits', 'full') or []) | map('int') | list -%}
+            {%- for i in range(1, (states('input_number.hba_battery_count') | int(1)) + 1) if i not in latch -%}
               {%- if states('sensor.marstek_m' ~ i ~ '_battery_state_of_charge') | float(0)
                      < states('input_number.hba_marstek_m' ~ i ~ '_charging_cutoff_capacity') | float(100) -%}
                 {%- set ns.full = false -%}
@@ -2599,22 +3066,25 @@ automation:
                 'no_statistics': ids | reject('in', S.keys() | list) | list,
                 'kwh_day': ((ns2.p | reject('none') | sum) / 1000) | round(1) if keep | length > 0
                            else none} | tojson }}
+      # The result as a mapping (it is JSON text)
+      - variables:
+          res: "{{ result if result is mapping else (result | from_json) }}"
       # Nothing usable came back (the statistics call failed, or no complete day): keep the
       # profile there is. An empty one replaced it until the next night, and Planned ran on
       # the flat house load.
       - condition: template
         value_template: >-
-          {{ (result if result is mapping else (result | from_json)).days_used | int(0) > 0
+          {{ res.days_used | int(0) > 0
              or (state_attr('sensor.hba_house_load_profile', 'profile') or []) | length != 24 }}
       - event: hba_house_load_profile
         event_data:
-          profile: "{{ (result if result is mapping else (result | from_json)).profile }}"
-          days_used: "{{ (result if result is mapping else (result | from_json)).days_used }}"
-          skipped: "{{ (result if result is mapping else (result | from_json)).skipped }}"
-          window_weeks: "{{ (result if result is mapping else (result | from_json)).window_weeks }}"
-          sources: "{{ (result if result is mapping else (result | from_json)).sources }}"
-          no_statistics: "{{ (result if result is mapping else (result | from_json)).no_statistics }}"
-          kwh_day: "{{ (result if result is mapping else (result | from_json)).kwh_day }}"
+          profile: "{{ res.profile }}"
+          days_used: "{{ res.days_used }}"
+          skipped: "{{ res.skipped }}"
+          window_weeks: "{{ res.window_weeks }}"
+          sources: "{{ res.sources }}"
+          no_statistics: "{{ res.no_statistics }}"
+          kwh_day: "{{ res.kwh_day }}"
 
   # ── Decision log ──────────────────────────────────────────────────────────────
   # One Logbook line per Planned decision, so why it stopped or started can be read back later (user
@@ -2630,7 +3100,8 @@ automation:
   # flow: what runs now changes (input_text.hba_strategy_active_flow, "Planned → ..."). Compared up to
   #   the Planned decision itself (Charge, "Charge done → Charge PV", "Car (car not charging) → ..."):
   #   the sub-states after it, such as Charge PV switching between Full stop and Self-consumption with
-  #   the sun, would write a line every few minutes.
+  #   the sun, would write a line every few minutes. A Charge that starts with cold cells while a cheaper
+  #   Charge hour with more charge power follows (cell prediction on) adds what charging now costs extra.
   - id: hba_planned_decision_log
     alias: "HBA: Planned decision log"
     mode: queued
@@ -2661,7 +3132,38 @@ automation:
           message: >-
             {%- if trigger.id == 'flow' -%}
               {%- set k = flow_key if flow_key is sequence and flow_key is not string else (flow_key | from_json) -%}
-              {{ ('Runs ' ~ trigger.to_state.state)
+              {#- A Charge with cold cells while a cheaper Charge hour with more charge power follows within 6 h
+                  (predicted cell temperature on; user 2026-11-24). Says the situation, not the cause: the plan
+                  cannot tell "earlier to warm the cells" from "earlier because one hour cannot take it all". -#}
+              {%- set cold = namespace(t='') -%}
+              {%- set sm = state_attr('sensor.hba_planned_strategy', 'summary') or {} -%}
+              {%- set kw = (sm.get('cell') or {}).get('kw') or {} -%}
+              {%- if k[1] == 'Planned → Charge' and k[0] != k[1] and kw -%}
+                {%- set plan = state_attr('sensor.hba_planned_strategy', 'plan') or [] -%}
+                {%- set cur = plan | selectattr('ts', 'le', as_timestamp(now())) | list | last | default(none) -%}
+                {%- if cur is not none and cur.a == 'Charge' and (cur.ts | string) in kw -%}
+                  {%- set lo = plan | selectattr('a', 'eq', 'Charge') | selectattr('ts', 'gt', cur.ts)
+                      | selectattr('ts', 'lt', cur.ts + 6 * 3600) | sort(attribute='b') | first | default(none) -%}
+                  {%- if lo is not none and lo.b < cur.b - 0.0005 and (lo.ts | string) in kw
+                      and kw[lo.ts | string] > kw[cur.ts | string] + 0.1 -%}
+                    {%- set ec = (sm.get('efficiency', 83) | float(83) / 100) ** 0.5 -%}
+                    {%- set g = [([cur.e1 - cur.e0, 0] | max) / ec
+                        - ([cur.get('sun', 0) - cur.get('load', 0), 0] | max), 0] | max -%}
+                    {%- set tw = namespace(t=[]) -%}
+                    {%- for i in range(1, states('input_number.hba_battery_count') | int(1) + 1) -%}
+                      {%- set x = states('sensor.marstek_m' ~ i ~ '_max_cell_temperature') -%}
+                      {%- if is_number(x) -%}
+                        {%- set tw.t = tw.t + [x | float] -%}
+                      {%- endif -%}
+                    {%- endfor -%}
+                    {%- set cold.t = '. Cold cells: warmest ' ~ (('%.1f °C, ' | format(tw.t | max)) if tw.t else '')
+                        ~ 'max ' ~ kw[cur.ts | string] ~ ' kW; the plan expects ' ~ kw[lo.ts | string] ~ ' kW at '
+                        ~ lo.ts | timestamp_custom('%H:%M') ~ '. Costs +€%.2f (€%.3f/kWh) vs charging at '
+                        | format(g * (cur.b - lo.b), cur.b - lo.b) ~ lo.ts | timestamp_custom('%H:%M') ~ '.' -%}
+                  {%- endif -%}
+                {%- endif -%}
+              {%- endif -%}
+              {{ ('Runs ' ~ trigger.to_state.state ~ cold.t)
                  if k[1].startswith('Planned') and k[0] != k[1] else '' }}
             {%- else -%}
               {%- set o = trigger.from_state.attributes if trigger.from_state else {} -%}
@@ -2784,9 +3286,20 @@ automation:
                     and ns_d.d[0].startswith('latest plug-in time ') -%}
                 {%- set why = ns_d.d[0].split(', ')[0] if lp_only else why -%}
                 {%- set ns_d.d = ['car not plugged in'] if lp_only else ns_d.d -%}
+                {#- "no change" said more than was checked: only the running and next hour are compared, so a
+                    change in later hours read as none (prod 2026-12-05 23:20: car Normal 80 → 100 added
+                    10.5 kWh car at 04:00 and 0.8 at 06:00, logged "no change"; user 2026-12-06, minimal
+                    version). The plan's car energy (summary car kwh) is named when it moves by 0.5 kWh or
+                    more; 0.5 so small re-estimates stay out. -#}
+                {%- set ck0 = ((o.get('summary') or {}).get('car') or {}).get('kwh') -%}
+                {%- set ck1 = ((n.get('summary') or {}).get('car') or {}).get('kwh') -%}
+                {%- set car_txt = (', car ' ~ '%.1f' | format(ck0) ~ ' → ' ~ '%.1f' | format(ck1) ~ ' kWh')
+                    if ck0 is number and ck1 is number and (ck1 - ck0) | abs >= 0.5
+                    else '' -%}
                 {{ 'Re-plan, ' ~ why ~ (' (' ~ ns_d.d | join(', ') ~ ')' if ns_d.d | length > 0 else '') ~ ': '
                    ~ ((ns.parts | join('; ') if ns.parts | length > 0 else 'no slot planned')
-                      if ns.changed or o.get('status') != 'OK' else 'no change') }}
+                      if ns.changed or o.get('status') != 'OK' else 'now and next hour unchanged')
+                   ~ car_txt }}
               {%- endif -%}
             {%- endif -%}
       - condition: template

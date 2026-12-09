@@ -1,3 +1,6 @@
+# Home Battery Assistant — the HBA dashboard (URL /home-battery-assistant/).
+# Was the preview dashboard (/home-battery-assistant/, 2026-10-25 to 2026-12-09); the HBC-like dashboard it replaced
+# is still shipped as lovelace/battery_assistant_hbc.yaml (URL /hba-hbc/) for users switching from HBC.
 views:
   # ── VIEW 1: HOME ────────────────────────────────────────────────────────────
   - type: sections
@@ -8,7 +11,7 @@ views:
     header:
       card:
         type: markdown
-        content: '### Home Battery Assistant *(HBA v4.10.1-r27)*'
+        content: '### Home Battery Assistant *(HBA v4.10.1-r28)*'
         text_only: true
     cards: []
     sections:
@@ -72,7 +75,7 @@ views:
               The batteries were commanded to discharge but delivered no power
               (BMS refusal near its SoC floor, thermal protection, or rejected
               Modbus writes). The EV has been released so it stops charging
-              from grid; assist retries automatically in 30 minutes.
+              from grid; Timed EV charge tries again in 30 minutes.
               </ha-alert>
 
       # Battery not responding alert — mirrors hba_notify_battery_not_responding
@@ -205,11 +208,11 @@ views:
             grid_options:
               columns: full
             content: |-
-              <ha-alert alert-type="error" title="RS485 control disabled on a battery">
+              <ha-alert alert-type="error" title="A battery is ignoring HBA">
 
-              HBA is in **Full control**, but RS485 control is **disabled** on **{{ state_attr('binary_sensor.hba_rs485_mode_mismatch', 'mismatched_batteries') }}** — that battery silently ignores every HBA command.
+              **{{ state_attr('binary_sensor.hba_rs485_mode_mismatch', 'mismatched_batteries') }}** has its remote control (RS485) switched off, so it ignores every HBA command — usually after a battery restart.
 
-              HBA re-applies RS485 automatically within 5 minutes. If this keeps coming back, check the Marstek app or a recent firmware update.
+              HBA switches it back on automatically (within seconds, otherwise every 5 minutes). If this keeps coming back, check the Marstek app or a recent firmware update.
 
               </ha-alert>
 
@@ -426,7 +429,7 @@ views:
             text_only: true
           - type: markdown
             content: >-
-              Set the Master Battery Control to `Full Control` after reviewing
+              Set **Control mode** to `Full control` after reviewing
               all installation instructions. Pick a battery charging strategy
               e.g. `self-consumption`, choose controller sensitivity `very safe`
               and you are done!
@@ -469,10 +472,10 @@ views:
                 conditions:
                   - condition: state
                     entity: sensor.hba_version
-                    state: "v4.10.1-r27"
+                    state: "v4.10.1-r28"
             content: >
               <ha-alert alert-type="error">**HBA version mismatch** — Dashboard is
-              v4.10.1-r27 but loaded packages report
+              v4.10.1-r28 but loaded packages report
               {{ states('sensor.hba_version') }}. Reload YAML to apply the update:
               Developer Tools → YAML → Reload All YAML.</ha-alert>
           - type: markdown
@@ -519,6 +522,15 @@ views:
               columns: full
             visibility:
               - condition: state
+                entity: binary_sensor.hba_plan_out_of_date
+                state: "on"
+            content: >
+              <ha-alert alert-type="error">Plan out of date — no new plan since {{ as_timestamp(state_attr('sensor.hba_planned_strategy', 'plan_made'), 0) | timestamp_custom('%a %H:%M') }}. HBA runs Self-consumption until a plan is made again. Usually an error in the plan calculation: check the Home Assistant log, or press refresh in the Planned view.</ha-alert>
+          - type: markdown
+            grid_options:
+              columns: full
+            visibility:
+              - condition: state
                 entity: binary_sensor.hba_power_limits_not_restored
                 state: "on"
             content: >
@@ -537,19 +549,19 @@ views:
               columns: full
             visibility:
               - condition: state
-                entity: binary_sensor.hba_charge_goal_conflict
+                entity: binary_sensor.hba_phase_sensors_missing
                 state: "on"
             content: >
-              <ha-alert alert-type="warning">The Charge goal is "solar forecast", but when done it switches to {{ state_attr('binary_sensor.hba_charge_goal_conflict', 'next_strategy') }}, which does not store solar power — the PV is exported and Charge buys it back from the grid. Set <i>When done charging</i> (Charge / Sell view) to Charge PV, Self-consumption or Solar-aware.</ha-alert>
+              <ha-alert alert-type="warning">Per-phase limits (main fuse limit, Charge alongside EV) are missing per-phase grid power: {{ state_attr('sensor.hba_phase_room', 'missing_sensors') }}. Define them in packages/hba/hba_config.yaml (like sensor.p1_meter_power, positive = import — see hba_config.yaml.example). Until then the batteries do not charge or discharge on those phases while such a limit applies.</ha-alert>
           - type: markdown
             grid_options:
               columns: full
             visibility:
               - condition: state
-                entity: binary_sensor.hba_phase_sensors_missing
+                entity: binary_sensor.hba_charge_goal_conflict
                 state: "on"
             content: >
-              <ha-alert alert-type="warning">Per-phase limits (main fuse limit, Charge alongside EV) are missing per-phase grid power: {{ state_attr('sensor.hba_phase_room', 'missing_sensors') }}. Define them in packages/hba/hba_config.yaml (like sensor.p1_meter_power, positive = import — see hba_config.yaml.example). Until then the batteries do not charge or discharge on those phases while such a limit applies.</ha-alert>
+              <ha-alert alert-type="warning">The Charge goal is "solar forecast", but when done it switches to {{ state_attr('binary_sensor.hba_charge_goal_conflict', 'next_strategy') }}, which does not store solar power — the PV is exported and Charge buys it back from the grid. Set <i>When done charging</i> (Charge / Sell view) to Charge PV, Self-consumption or Solar-aware.</ha-alert>
           # Plan the car or Timed EV charge on, but the EV project does not listen
           - type: markdown
             grid_options:
@@ -573,6 +585,21 @@ views:
                 state: "on"
             content: >
               <ha-alert alert-type="info">The car plan is a preview and is not applied. The batteries run the plan without the car, and the EV project follows its own rules.</ha-alert>
+          # Plan the car on: active car, departure and the next planned car hour
+          - type: markdown
+            text_only: true
+            grid_options:
+              columns: full
+            visibility:
+              - condition: state
+                entity: input_boolean.hba_strategy_planned_car
+                state: "on"
+            content: >-
+              {%- set I = 'sensor.ev_car_info' -%}
+              {%- set E = 'sensor.hba_planned_car_preview' if is_state('input_boolean.hba_strategy_planned_car_preview', 'on') else 'sensor.hba_planned_strategy' -%}
+              {%- set nxt = (state_attr(E, 'plan') or []) | selectattr('ev', 'defined') | first | default(none) -%}
+              **{{ state_attr(I, 'car_name') or 'Active car' }}** {{ states(I) | float(0) | round(0) | int }} % · departure {{ state_attr(I, 'deadline') | int(0) | timestamp_custom('%a %H:%M') }} ·
+              {{ 'next car hour ' ~ nxt.ts | timestamp_custom('%a %H:%M') if nxt is not none else 'no car hours planned' }}{{ ' · not connected' if state_attr(I, 'connected') != true }}
           # Reminder: Charge or Sell chosen by hand for an hour or more
           - type: markdown
             grid_options:
@@ -611,7 +638,7 @@ views:
                             else 'by the battery management system (cold, or almost full)') -%}
               <ha-alert alert-type="info">{{ 'Charging' if dir == 'charge' else 'Discharging' }} limited to {{ state_attr(B, 'max_w') }} W in total{{ ' ' if not why.startswith(':') }}{{ why }}. Details in Insights → Limits now.</ha-alert>
           - type: heading
-            heading: Master Battery Control
+            heading: Battery control
             heading_style: title
             icon: mdi:gamepad-variant-outline
           # What the batteries do while the EV charges — follows "Strategy during EV charge"
@@ -629,6 +656,12 @@ views:
               first: until {{ states('input_number.hba_ev_battery_priority_energy') | float(0) | round(1) }} kWh
               usable (now {{ states('sensor.hba_charge_available_energy') | float(0) | round(1) }} kWh) the
               charger slows the car.</ha-alert>
+              {%- elif is_state_attr('binary_sensor.hba_ev_charge_alongside', 'mode', 'Balance') -%}
+              <ha-alert alert-type="warning">EV is charging, balanced with the batteries — they never
+              discharge into the car and leave it its minimum (6 A + 1 A margin per phase) under
+              {{ states('input_number.hba_ev_phase_current_limit') | float(22) | round(1) }} A, so the
+              charger slows the car instead of pausing it (a large house load on a battery phase can
+              still pause it for a moment).</ha-alert>
               {%- else -%}
               {%- set act = states('sensor.hba_active_strategy') -%}
               <ha-alert alert-type="warning">EV is charging and gets priority — batteries never
@@ -698,7 +731,7 @@ views:
           - type: markdown
             content: >-
               <ha-alert alert-type="warning">HBC (Home Battery Control) is in
-              Full Control — it may be managing your batteries. Use the buttons
+              full control — it may be managing your batteries. Use the buttons
               below to hand off.</ha-alert>
             text_only: true
             grid_options:
@@ -786,7 +819,7 @@ views:
             vertical: false
             show_entity_picture: false
             hide_state: true
-            name: Control Mode
+            name: Control mode
             icon: mdi:camera-control
           - type: tile
             entity: input_select.hba_strategy
@@ -995,8 +1028,10 @@ views:
               navigation_path: /home-battery-assistant/self-consumption
           - type: markdown
             content: >-
-              <ha-alert alert-type="warning">High controller sensitivity,
-              monitor your system.</ha-alert>
+              <ha-alert alert-type="warning">Controller set more aggressive than the
+              presets (Kp, Ki or Kd above 0.5, or strong smoothing). Watch for battery
+              power swinging up and down; pick a *Controller sensitivity* preset to go back
+              to tested values.</ha-alert>
             visibility:
               - condition: or
                 conditions:
@@ -1027,6 +1062,44 @@ views:
             tap_action:
               action: navigate
               navigation_path: /home-battery-assistant/self-consumption
+
+      # Savings summary (full view: /home-battery-assistant/savings)
+      - type: grid
+        cards:
+          - type: heading
+            heading: Savings
+            heading_style: title
+            icon: mdi:piggy-bank-outline
+            tap_action:
+              action: navigate
+              navigation_path: /home-battery-assistant/savings
+            badges:
+              - type: entity
+                entity: sensor.hba_savings
+                show_state: false
+                show_icon: true
+                icon: mdi:chevron-right
+                tap_action:
+                  action: navigate
+                  navigation_path: /home-battery-assistant/savings
+          - type: statistic
+            entity: sensor.hba_savings
+            name: Saved today
+            stat_type: change
+            period:
+              calendar:
+                period: day
+            grid_options:
+              columns: 6
+          - type: statistic
+            entity: sensor.hba_savings
+            name: Saved this month
+            stat_type: change
+            period:
+              calendar:
+                period: month
+            grid_options:
+              columns: 6
 
       # Battery status
       - type: grid
@@ -1331,7 +1404,7 @@ views:
       card:
         type: markdown
         content: >-
-          ### Self-consumption strategy *(HBA v4.10.1-r27)*
+          ### Self-consumption strategy *(HBA v4.10.1-r28)*
 
           The **PID controller** steers your batteries to keep grid usage near
           target, _e.g. 0 Watt_, and is used by:
@@ -1371,8 +1444,10 @@ views:
                   so most content also applies.
           - type: markdown
             content: >-
-              <ha-alert alert-type="warning">High controller sensitivity,
-              monitor your system.</ha-alert>
+              <ha-alert alert-type="warning">Controller set more aggressive than the
+              presets (Kp, Ki or Kd above 0.5, or strong smoothing). Watch for battery
+              power swinging up and down; pick a *Controller sensitivity* preset to go back
+              to tested values.</ha-alert>
             visibility:
               - condition: or
                 conditions:
@@ -1395,7 +1470,7 @@ views:
           - type: entities
             entities:
               - entity: input_select.hba_control_pid_presets
-                name: PID presets
+                name: Controller sensitivity
               - entity: input_number.hba_control_kp
                 name: Proportional gain (Kp)
               - entity: input_number.hba_control_ki
@@ -1474,7 +1549,7 @@ views:
       card:
         type: markdown
         text_only: true
-        content: '### Charge / Sell *(HBA v4.10.1-r27)*'
+        content: '### Charge / Sell *(HBA v4.10.1-r28)*'
     cards: []
     badges:
       - type: entity
@@ -1866,7 +1941,7 @@ views:
       card:
         type: markdown
         text_only: true
-        content: '### Timed *(HBA v4.10.1-r27)*'
+        content: '### Timed *(HBA v4.10.1-r28)*'
     sections:
       - type: grid
         cards:
@@ -2154,7 +2229,7 @@ views:
       card:
         type: markdown
         text_only: true
-        content: '### Dynamic *(HBA v4.10.1-r27)*'
+        content: '### Dynamic *(HBA v4.10.1-r28)*'
     sections:
       # ── Dynamic: config column ────────────────────────────────────────────────────────
       - type: grid
@@ -2422,6 +2497,1257 @@ views:
       # ── Timed ─────────────────────────────────────────────────────────────────
 
   # ── VIEW 5: INSIGHTS (DEBUG) ────────────────────────────────────────────────
+  # ── Planned: plan over all known prices in time order (hba_strategy_planned.yaml) ──
+  - type: sections
+    max_columns: 2
+    title: Planned
+    path: planned
+    icon: mdi:calendar-clock
+    cards: []
+    badges:
+      - type: entity
+        show_name: true
+        show_state: true
+        show_icon: true
+        entity: input_select.hba_strategy
+        name: Choose strategy
+        tap_action:
+          action: more-info
+      - type: entity
+        show_name: true
+        show_state: true
+        show_icon: true
+        entity: sensor.hba_planned_strategy
+        name: Planned now
+    header:
+      layout: center
+      badges_position: top
+      badges_wrap: scroll
+      card:
+        type: markdown
+        text_only: true
+        content: '### Planned *(HBA v4.10.1-r28)*'
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: Plan
+            heading_style: title
+            icon: mdi:table-clock
+            # Refresh: a new plan now (script.hba_planned_refresh)
+            badges:
+              - type: entity
+                entity: sensor.hba_planned_strategy
+                show_state: false
+                show_icon: true
+                icon: mdi:refresh
+                tap_action:
+                  action: perform-action
+                  perform_action: script.hba_planned_refresh
+          - type: markdown
+            content: |-
+              {%- set E = 'sensor.hba_planned_strategy' -%}
+              {%- set plan = state_attr(E, 'plan') or [] -%}
+              {%- set hist = state_attr(E, 'history') or [] -%}
+              {%- set made = state_attr(E, 'plan_made') -%}
+              {%- set sm = state_attr(E, 'summary') if state_attr(E, 'summary') is mapping else {} -%}
+              {%- set rsv = sm.get('reserve', 0) | float(0) -%}
+              {%- set full = sm.get('usable', 0) | float(0) -%}
+              {%- set ns_s = namespace(show=false) -%}
+              {%- for r in plan + hist if r.s is defined and r.s is not none and (r.s - r.b) | abs > 0.0005 -%}
+                {%- set ns_s.show = true -%}
+              {%- endfor -%}
+              {%- set showsell = ns_s.show -%}
+              {%- set icon = {'Charge': '🔌', 'Sell': '💶', 'Charge PV': '☀️', 'Self-consumption': '🏠', 'Zero import': '🚫', 'Full stop': '⏸️', 'Car': '🔋→🚗'} -%}
+              {#- For "Charge / Sell done early": one-way efficiency, slot length, minimum start power -#}
+              {%- set eh = ((state_attr(E, 'efficiency') | float(83)) / 100) ** 0.5 -%}
+              {%- set slot_s = 3600 // ([state_attr('sensor.hba_energy_prices_data', 'datapoints_per_hour') | int(1), 1] | max) -%}
+              {%- set min_kw = states('input_number.hba_control_min_start_power') | float(200) / 1000 -%}
+              {%- if state_attr(E, 'status') not in [none, 'OK'] -%}
+              <ha-alert alert-type="warning">No plan: {{ state_attr(E, 'status') }}.</ha-alert>
+              {%- endif %}
+              <small>Plan made {{ as_local(as_datetime(made)).strftime('%a %H:%M') if made else '—' }} ({{ state_attr(E, 'plan_reason') or '—' }})</small>
+
+              <small><small>
+
+              | Time | Buy € | {% if showsell %}Sell € | {% endif %}Cost out € | Strategy | Profit €/kWh | Stored | Sun | House |
+              |:--|--:|{% if showsell %}--:|{% endif %}--:|:--|--:|--:|--:|--:|
+              {%- set ns = namespace(day='', e=none) -%}
+              {%- for r in hist | sort(attribute='ts') %}
+              {%- set d = r.ts | timestamp_custom('%a') %}
+              {#- What ran: all strategies the hour's plans had ("Charge → Full stop"); Cost out only when
+                  energy left the battery (the measured Stored went down) -#}
+              {%- set acts = r.acts if r.get('acts') is sequence and r.acts | length > 0 else [r.a] %}
+              {%- set out = ns.e is number and r.e1 is number and r.e1 < ns.e - 0.05 %}
+              | <font color=grey>{{ (d ~ ' ') if d != ns.day else '' }}{{ r.ts | timestamp_custom('%H:%M') }}</font> | <font color=grey>{{ '%.3f' | format(r.b) }}</font> | {% if showsell %}<font color=grey>{{ '%.3f' | format(r.s) }}</font> | {% endif %}<font color=grey>{{ '%.3f' | format(r.c) if out and r.c is number else '' }}</font> | <font color=grey>{% for a in acts %}{{ ' → ' if not loop.first }}{{ icon.get(a, '') }} {{ a }}{% endfor %}{% if r.get('ev') is number and r.ev >= 0.1 %}<br>🚗 Car {{ '%.1f' | format(r.ev) }} kWh{% endif %}</font> | <font color=grey>{{ ('%.3f' | format(r.s - r.c)) if r.a == 'Sell' and r.c is number else '' }}</font> | <font color=grey>{{ '%.1f' | format(r.e1) }}</font> | | <font color=grey>{{ '%.1f' | format(r.load) if r.get('load') is not none else '' }}</font> |
+              {%- set ns.day = d %}
+              {%- set ns.e = r.e1 %}
+              {%- endfor %}
+              {#- Car SoC estimate per car hour: today's SoC + the planned kWh ÷ (capacity ÷ 100 ÷ charging
+                  efficiency, as the plan counts it), never above that hour's limit -#}
+              {%- set car_kp = (state_attr('sensor.ev_car_info', 'capacity_kwh') | float(0)) / 100 / (state_attr('sensor.ev_car_info', 'efficiency') | float(0.9)) %}
+              {%- set ns_ev = namespace(soc=states('sensor.ev_car_info') | float(-1)) %}
+              {%- set ns_c = namespace(last=(hist | sort(attribute='ts') | map(attribute='c') | select('number') | list | last) if hist | map(attribute='c') | select('number') | list | length > 0 else none) %}
+              {%- for r in plan %}
+              {%- set i = loop.index0 %}
+              {%- set d = r.ts | timestamp_custom('%a') %}
+              {%- set now = loop.first %}
+              {#- Why, in words, only where it is not obvious: Charge / holding with energy -> the
+                  first later hour in which Stored drops below what was there before this slot (Charge)
+                  or what it keeps (hold): earlier drops are covered by energy that was there anyway
+                  (user 2026-11-04: Charge 05:00 "for 07:00" while 8.9 kWh already covered 07:00's 0.5);
+                  holding at the reserve / full -> empty / full -#}
+              {#- Holding = nothing comes in either (the sun filling the battery is not holding) -#}
+              {%- set hold = r.a in ['Full stop', 'Zero import', 'Self-consumption', 'Charge PV'] and r.e1 <= r.e0 + 0.05 %}
+              {%- set lvl = r.e0 if r.a == 'Charge' else r.e1 %}
+              {%- set ns_n = namespace(t=none) %}
+              {%- if lvl > rsv + 0.05 %}
+                {%- for q in plan[i + 1:] if ns_n.t is none and q.e1 < lvl - 0.05 %}
+                  {%- set ns_n.t = q %}
+                {%- endfor %}
+              {%- else %}
+                {%- for q in plan[i + 1:] if ns_n.t is none and q.e1 < q.e0 - 0.05 %}
+                  {%- set ns_n.t = q %}
+                {%- endfor %}
+              {%- endif %}
+              {%- set nxt = ns_n.t %}
+              {#- Partial Charge / Sell (not at max power): the target, so it is clear the plan stops there -#}
+              {%- set upto = ('up to ' ~ '%.1f' | format(r.e1) ~ ' kWh, ') if r.a == 'Charge' and r.get('part') else '' %}
+              {%- if r.a == 'Charge' %}{%- set why = upto ~ (('for ' ~ nxt.ts | timestamp_custom('%H:%M')) if nxt is not none else 'for later') %}
+              {%- elif r.a == 'Sell' and r.get('part') %}{%- set why = 'down to ' ~ '%.1f' | format(r.e1) ~ ' kWh' %}
+              {%- elif hold and r.e1 <= rsv + 0.05 and r.e1 < r.e0 - 0.01 %}{%- set why = 'until empty' %}
+              {%- elif hold and r.e0 <= rsv + 0.05 %}{%- set why = 'empty' %}
+              {%- elif hold and r.e1 >= r.e0 - 0.05 and nxt is not none %}{%- set why = 'keep for ' ~ nxt.ts | timestamp_custom('%H:%M') %}
+              {%- elif hold and r.e1 >= full - 0.05 %}{%- set why = 'full' %}
+              {%- else %}{%- set why = '' %}
+              {%- endif %}
+              {#- Car hour: its own line, with the car's limit for that hour -#}
+              {%- set car_line = '' %}
+              {%- if r.get('ev') %}
+                {%- if ns_ev.soc >= 0 and car_kp > 0 %}
+                  {%- set ns_ev.soc = [ns_ev.soc + r.ev / car_kp, r.get('ev_lim') or 100, 100] | min %}
+                {%- endif %}
+                {%- set car_line = '<br>' ~ ('+ ' if r.a == 'Charge' else '') ~ '🚗 Car ' ~ '%.1f' | format(r.ev) ~ ' kWh' ~ ((' → ~' ~ (ns_ev.soc | round(0) | int) ~ ' %') if ns_ev.soc >= 0 and car_kp > 0 else ((' → ' ~ r.ev_lim ~ ' %') if r.get('ev_lim') else '')) %}
+              {%- elif r.a == 'Car' and r.get('bev') %}
+                {#- Battery to car: kWh from the batteries into the car, and its level after it -#}
+                {%- if ns_ev.soc >= 0 and car_kp > 0 %}
+                  {%- set ns_ev.soc = [ns_ev.soc + r.bev / car_kp, r.get('ev_lim') or 100, 100] | min %}
+                {%- endif %}
+                {%- set car_line = ' ' ~ '%.1f' | format(r.bev) ~ ' kWh' ~ ((' → ~' ~ (ns_ev.soc | round(0) | int) ~ ' %') if ns_ev.soc >= 0 and car_kp > 0 else '') %}
+              {%- elif r.get('ev_sun') %}
+                {#- Sun the plan sends to the car instead of exporting it -#}
+                {%- if ns_ev.soc >= 0 and car_kp > 0 %}
+                  {%- set ns_ev.soc = [ns_ev.soc + r.ev_sun / car_kp, 100] | min %}
+                {%- endif %}
+                {%- set car_line = '<br>☀️ 🚗 Car ' ~ '%.1f' | format(r.ev_sun) ~ ' kWh sun' ~ ((' → ~' ~ (ns_ev.soc | round(0) | int) ~ ' %') if ns_ev.soc >= 0 and car_kp > 0 else '') %}
+              {%- endif %}
+              {#- Charge / Sell done at least 10 min before the end of the slot: what runs after it -- the
+                  plan's best hold strategy for the rest of the slot (row 'then'). Charge runs at the row's
+                  power (pw, whole batteries); Sell is spread over the slot but never below the minimum
+                  start power, and covers the whole house, so only a small Sell ends early. -#}
+              {#- Charge: at pw or the power the BMS allows (ckw, cold cells near full), whichever is lower -#}
+              {%- set t0 = [r.ts, (as_timestamp(made, 0) | int) if now and made else 0] | max %}
+              {%- set t_end = [plan[i + 1].ts if i + 1 < plan | length else r.ts + slot_s, r.ts + slot_s] | min %}
+              {%- set rem_h = [(t_end - t0) / 3600, 0.05] | max %}
+              {%- set dur_h = none %}
+              {%- if r.a == 'Charge' and r.get('pw') and r.e1 > r.e0 + 0.05 %}
+                {%- set dur_h = (r.e1 - r.e0) / eh / ([r.pw / 1000, r.get('ckw') or 99] | min) %}
+              {%- elif r.a == 'Sell' and r.e1 < r.e0 - 0.05 %}
+                {%- set ac = (r.e0 - r.e1) * eh %}
+                {%- set dur_h = ac / [ac / rem_h, min_kw, (r.load or 0) / ([(t_end - r.ts) / 3600, 0.05] | max)] | max %}
+              {%- endif %}
+              {%- set then = '' %}
+              {%- if dur_h is not none and t0 + dur_h * 3600 <= t_end - 600 %}
+                {#- The plan's own choice for the rest of the slot (then); HBA re-plans when it is done -#}
+                {%- set then_a = r.get('then') or 'Full stop' %}
+                {%- set then = '<br>↳ ' ~ icon[then_a] ~ ' ' ~ then_a ~ ' from ~' ~ ((((t0 + dur_h * 3600) / 300) | round(0) * 300) | timestamp_custom('%H:%M')) %}
+              {%- endif %}
+              {#- The sun comes later in the slot (per half hour): what the house needs before it and what
+                  is left over after (du, kWh) -#}
+              {%- if then == '' and r.get('du') %}
+                {%- set then = '<br>↳ ☀️ late sun: ' ~ '%.1f' | format(r.du[0]) ~ ' kWh needed before, ' ~ '%.1f' | format(r.du[1]) ~ ' over' %}
+              {%- endif %}
+              {#- Profit per kWh that leaves the battery: Sell -> sell price, discharging for the house ->
+                  the buy price it saves; minus what that kWh cost (cost out before this slot) -#}
+              {#- Cost before the slot: the previous plan row; for the running slot its own cost out (the
+                  ledger -- discharging does not change the cost per kWh). Not the last executed hour: those
+                  can carry a value from an older plan (prod 2026-10-29: 0.653 → profit −0.101 at 07:00). -#}
+              {%- set c_in = plan[i - 1].c if i > 0 and plan[i - 1].c is number else (r.c if r.c is number else ns_c.last) %}
+              {%- set gain = none %}
+              {%- if c_in is number and r.e1 < r.e0 - 0.05 %}
+                {%- if r.a == 'Sell' %}{%- set gain = r.s - c_in %}
+                {%- elif r.a in ['Self-consumption', 'Zero import'] %}{%- set gain = r.b - c_in %}
+                {%- endif %}
+              {%- endif %}
+              | {{ '**' if now }}{{ (d ~ ' ') if d != ns.day else '' }}{{ r.ts | timestamp_custom('%H:%M') }}{{ '**' if now }} | {{ '%.3f' | format(r.b) }} | {% if showsell %}{{ '%.3f' | format(r.s) }} | {% endif %}{%- set c_show = (r.c if r.c is number else c_in) if ((now and r.e0 > rsv + 0.05) or r.e1 < r.e0 - 0.05) else none %}{{ '%.3f' | format(c_show) if c_show is number else '' }} | {{ icon.get(r.a, '') }} {{ '**' if now }}{{ r.a }}{{ '**' if now }}{{ (' · <i>' ~ why ~ '</i>') if why }}{{ car_line }}{{ then }} | {{ ('%.3f' | format(gain)) if gain is not none else '' }} | {{ '%.1f' | format(r.e1) }} | {{ '%.1f' | format(r.sun) if (r.sun or 0) >= 0.05 else '' }} | {{ '%.1f' | format(r.load) if r.get('load') is not none else '' }} |
+              {%- set ns.day = d %}
+              {%- endfor %}
+
+              </small></small>
+          - type: markdown
+            text_only: true
+            content: >-
+              <small><font color=grey>**Grey:** executed, with the stored energy measured at the
+              end. **Bold:** now. **House:** kWh the plan assumes the house uses in that slot — always
+              the average for that hour of the day over the last weeks (the house-use profile, see Insights),
+              also in the grey rows: an assumption, not the measured use (that is in the Energy dashboard). **Stored:** kWh in the batteries at the END of the slot, above
+              the discharge cutoff (0 = at the cutoff, {{ states('sensor.hba_usable_battery_energy') | float(0) | round(1) }} = full). **Sun:** kWh the solar forecast
+              expects in that slot (empty below 0.05). **Cost out:** what a kWh from the
+              battery has cost after this slot (bought ÷ efficiency, sun at the sell price, + wear); shown now and
+              where energy leaves the battery. **Grey strategy "A → B":** the hour's plan changed (e.g. Charge done → Full stop).
+              **Profit €/kWh:** per kWh that leaves the battery: the sell price (Sell) or the buy price it saves
+              (Self-consumption / Zero import), minus what that kWh cost (Cost out before the slot). **for / keep for HH:MM:** the first hour in which the stored energy drops below what
+              was there before the Charge (or what is kept) — that is where this energy is needed; earlier
+              hours are covered by what was there anyway (sold or used in the house). **up to / down to X kWh:** Charge or Sell stops at that stored energy
+              instead of going all the way (Sell spreads it over the hour) — the rest is worth more later.
+              **↳ second line, from ~HH:MM:** the Charge or Sell is expected to be done at least 10 minutes
+              before the end of the slot; then HBA plans the rest of the slot again and runs the best
+              strategy for it — this line is what the plan expects that to be. **🚗 Car X kWh** in a past hour (grey): what the charger's meter counted. **🚗 Car X kWh → ~Y %:** the plan charges the car in that slot; ~Y = the car's expected charge level at the end of it (from its SoC now, never above the limit). **+ 🚗:** the batteries charge alongside the car in that slot. **🔋→🚗 Car X kWh → ~Y %:** the batteries charge the car (*Charge the car from the batteries*): the house first, the rest into the car, because a kWh is worth more there than sold, used in the house later or kept — see the Car section. **☀️ 🚗 Car X kWh sun:** sun the plan gives the car instead of exporting it, because the sell price is below what a kWh in the car is worth (the grid hour it saves, else the max price); the batteries get the sun first where storing pays more. **↳ ☀️ late sun:** the
+              sun covers the house only for part of the slot (per half hour of the forecast): kWh the house
+              needs before that (from the battery or the grid) and kWh sun left over after. **empty / until
+              empty:** the battery starts the slot empty / runs empty in it (Zero import and
+              Self-consumption then stop by themselves). Where nothing goes in or out of the battery
+              the strategy is **Full stop**, or **Charge PV** while the sun is up (so sun that does come
+              is stored). Why exactly a slot got its strategy: Insights → Planned —
+              decisions.</font></small>
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: Planned strategy
+            heading_style: title
+            icon: mdi:calendar-clock
+          - type: markdown
+            text_only: true
+            content: >-
+              <font color=grey>_Plans per price slot over all known prices (today, and tomorrow
+              once published): charge in cheap hours for a later, dearer hour, sell at the
+              peaks, and in between Self-consumption, Charge PV, Zero import or Full stop —
+              whichever costs least. It simulates the battery (stored energy, max power,
+              efficiency), the house (average load) and the sun (Solcast). The plan is
+              always calculated; it only controls the batteries when **Choose strategy** is
+              **Planned**._</font>
+          - type: entities
+            entities:
+              - entity: sensor.hba_planned_strategy
+                name: Planned now
+              - type: attribute
+                entity: sensor.hba_planned_strategy
+                attribute: target_energy
+                name: Stored energy at the end of this slot (kWh)
+              - entity: sensor.hba_charge_available_energy
+                name: Stored energy now
+          - type: heading
+            heading: Prices
+            heading_style: subtitle
+            icon: mdi:cash-clock
+          - type: entities
+            entities:
+              - entity: input_text.hba_strategy_dynamic_frank_sensor_entity_id
+                name: Buy price sensor (shared with Dynamic)
+              - entity: input_text.hba_strategy_planned_sell_price_entity_id
+                name: Sell price sensor (empty = buy price)
+              - entity: input_number.hba_strategy_planned_sell_deduction
+                name: Sell price deduction
+              - entity: input_number.hba_strategy_planned_min_sell_profit
+                name: Minimum advantage of selling (over keeping)
+          - type: markdown
+            text_only: true
+            content: >-
+              <font color=grey>_**Buy price** = the all-in price (market + supplier's purchase fee + energy tax
+              + VAT) — what an imported kWh costs and what sun you use yourself saves. **Sell price**
+              under net metering (until 31-12-2026, as long as you import more than you export over the
+              year): leave the sell sensor empty (= buy price) and set the **deduction** to the supplier's
+              two fees — Frank Energie: purchase fee about €0.018 + selling fee about €0.013 = **€0.031**. From
+              2027: sell sensor `sensor.frank_energie_prices_current_electricity_market_price`, deduction =
+              the selling fee (about €0.013). Fees change now and then — check the app / contract. **Minimum advantage
+              of selling:** the plan only sells from the battery when that beats keeping the energy (for
+              the house until the next recharge, or a later sale) by at least this much per kWh — the
+              number to compare with is **Better by per kWh** in Insights, not the profit in the plan table
+              (that one is against what the energy cost). E.g. €0.03 turns close calls into Self-consumption
+              / Zero import. 0 = purely financial._</font>
+          - type: heading
+            heading: Battery and house
+            heading_style: subtitle
+            icon: mdi:home-battery
+          # Measured efficiency looks off (a new battery's lifetime value can start far too high:
+          # 110 %, then ~100 % for weeks). HBA already skips values outside 60-90 %; this only says
+          # so and suggests the value in use for a fixed setting. Empty = no card.
+          - type: markdown
+            text_only: true
+            grid_options:
+              columns: full
+            content: >-
+              {%- set ns = namespace(v=[]) -%}
+              {%- for i in range(1, states('input_number.hba_battery_count') | int(1) + 1) -%}
+                {%- set r = states('sensor.marstek_m' ~ i ~ '_lifetime_round_trip_efficiency') -%}
+                {%- if r | is_number and r | float > 0 and not 60 <= r | float <= 90 -%}
+                  {%- set ns.v = ns.v + ['M' ~ i ~ ' ' ~ (r | float | round(1)) ~ ' %'] -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {%- if ns.v and states('input_number.hba_strategy_planned_efficiency') | float(0) == 0 -%}
+              {%- set s = states('sensor.hba_round_trip_efficiency') | float(83) | round(0) | int -%}
+              <ha-alert alert-type="warning">Measured efficiency looks off: {{ ns.v | join(', ') }} (Venus E measure about 80–85 %). HBA leaves it out and uses {{ s }} %. For a fixed value, set <i>Round-trip efficiency</i> below to {{ s }} %.</ha-alert>
+              {%- endif -%}
+          - type: entities
+            entities:
+              - entity: input_number.hba_strategy_planned_efficiency
+                name: Round-trip efficiency (0 = measured)
+              - type: attribute
+                entity: sensor.hba_planned_strategy
+                attribute: efficiency
+                name: Efficiency used (%)
+              - entity: input_number.hba_strategy_planned_wear_cost
+                name: Wear cost per kWh cycled
+              - entity: input_number.hba_strategy_planned_house_margin
+                name: House use margin
+              - entity: input_number.hba_strategy_planned_reserve
+                name: Never plan below
+              - entity: input_number.hba_strategy_solar_aware_house_load
+                name: Average house load (without a profile; shared with Solar-aware)
+              - entity: input_text.hba_strategy_solar_aware_forecast_entity_id
+                name: Solar forecast today, detailed (shared with Solar-aware)
+              - entity: input_text.hba_strategy_solar_forecast_tomorrow_entity_id
+                name: Solar forecast tomorrow
+          - type: markdown
+            text_only: true
+            content: >-
+              <font color=grey>_**House use margin:** the plan counts on this much more house use than
+              the profile, so an hour the battery covers still has some energy left when the house uses
+              more than usual — e.g. 15 %: 0.46 kWh charged for an hour of 0.40. What is left is not lost: it
+              stays stored and the next plan uses it; the cost is only the round-trip loss on that bit. The
+              **House** column shows the profile without the margin. Advised: 15 %. **Never plan below:**
+              energy the plan leaves alone — it never plans to use it and never buys it either, so it is
+              no buffer for expensive hours (that is the margin). Zero import and Self-consumption still
+              use it when the house needs it. Usually 0. The sun is counted per half hour of the forecast,
+              so sun late in an hour does not cover the house earlier in that hour._</font>
+          - type: heading
+            heading: House use per hour
+            heading_style: subtitle
+            icon: mdi:home-clock-outline
+          - type: entities
+            entities:
+              - entity: input_text.hba_solar_power_entity_1
+                name: Solar power sensor 1 (W)
+              - entity: input_text.hba_solar_power_entity_2
+                name: Solar power sensor 2 (W)
+              - entity: input_text.hba_ev_charger_power_entity_id
+                name: EV charger power sensor (W, subtracted)
+              - entity: input_select.hba_house_load_window
+                name: History
+              - entity: sensor.hba_house_load_profile
+                name: House use per day (profile)
+          - type: markdown
+            text_only: true
+            content: >-
+              <font color=grey>_The plan uses the house use per hour of the day (the **House** column in
+              the plan), averaged over the history above and calculated every night at 03:15: grid (P1)
+              + batteries + solar − EV charger, skipping absent days. The 24 hours are in **Insights →
+              House use per hour**. Without a profile it uses the average house load above._</font>
+          - type: heading
+            heading: Cold batteries (experimental)
+            heading_style: subtitle
+            icon: mdi:snowflake-thermometer
+          - type: entities
+            entities:
+              - entity: input_text.hba_strategy_planned_battery_room_temp_entity_id
+                name: Battery room temperature sensor (empty = off)
+          - type: markdown
+            text_only: true
+            content: >-
+              {%- set c = (state_attr('sensor.hba_planned_strategy', 'summary') or {}).get('cell') -%}
+              {%- if c -%}
+              {%- set tp = c.get('tp') or {} -%}
+              {%- set ks = tp.keys() | map('int') | sort | list -%}
+              {%- set ns = namespace(l=[]) -%}
+              {%- for k in ks[:8] -%}
+                {%- set ns.l = ns.l + [(k | timestamp_custom('%H:%M')) ~ ' ' ~ tp[k | string] ~ ' °C'] -%}
+              {%- endfor -%}
+              {%- set n_at = c.get('slots', 0) | int(0) -%}
+              **Room {{ c.room | round(1) }} °C** · warmest cell expected: {{ ns.l | join(', ') }} · {{
+                (n_at ~ ' slots with another BMS limit than now') if n_at > 0 else 'BMS limits as now' }}
+              {%- endif %}
+
+              <font color=grey>_For batteries in a cold room (garage, shed): the battery's BMS lets less current in when its cells are cold (Venus E 3.0: 70 A at 10–15 °C, 30 A at 5–10 °C, 10 A at 0–5 °C, 5 A below 0 °C), and charging warms the cells (about 3.8 °C per kWh per battery). With a room temperature sensor set, the plan predicts each battery's warmest cell per hour and per stored energy (cooling toward the room, warming by what it charged since the lowest point of the plan) and plans every hour with the BMS limit it expects there, so on a cold night it knows charging speeds up once the batteries have taken some energy. The times above: the warmest cell at the start of each hour, at the energy this plan has there; per hour with the charge power and what charging earlier costs: Insights → Cold batteries per hour. The warming numbers were measured on one install (four Venus E 3.0 in a garage); yours may differ. Empty = off: batteries indoors need nothing._</font>
+          - type: heading
+            heading: Strategies the plan may use
+            heading_style: subtitle
+            icon: mdi:format-list-checks
+          - type: entities
+            entities:
+              - entity: input_boolean.hba_strategy_planned_skip_charge
+                name: Never charge from the grid
+              - entity: input_boolean.hba_strategy_planned_skip_sell
+                name: Never sell
+              - entity: input_boolean.hba_strategy_planned_skip_zero_import
+                name: Never Zero import
+              - entity: input_number.hba_strategy_planned_replan_drift
+                name: Re-plan when off by more than
+              - entity: input_number.hba_strategy_planned_energy_step
+                name: Energy step (0 = auto, usable ÷ 20)
+              - entity: input_boolean.hba_strategy_planned_debug
+                name: Keep a copy of each plan (debug)
+          - type: markdown
+            text_only: true
+            content: >-
+              <font color=grey>_Self-consumption, Charge PV and Full stop are always allowed.
+              The plan is redone at every new slot, when new prices or a new solar forecast
+              arrive, when a setting changes, and when the stored energy is further off the
+              plan than set above (checked every 5 minutes)._</font>
+
+
+              <font color=grey>**Energy step:** the plan looks at the stored energy in steps — the
+              usable energy divided into equal parts. A Charge or Sell can only stop at such a step
+              (e.g. "down to 0.9 kWh"), so a smaller step keeps closer to exactly what a later hour needs.
+              0 = auto: usable ÷ 20. The finest is usable ÷ 100; a smaller value is rounded up to that.
+              **Cost:** the calculation time grows with the square of the number of steps (half the step ≈ 4×
+              the time) and with the number of slots (tomorrow's prices double them, 15-minute prices
+              4×). Home Assistant does nothing else during the calculation (also not the
+              battery control), so keep it under about 2 s.{% set sm = state_attr('sensor.hba_planned_strategy', 'summary') %}{% if sm is mapping and sm.get('calc_s') is not none and sm.get('levels') %}
+              {%- set u = states('sensor.hba_usable_battery_energy') | float(0) %}
+              {%- set est = states('input_number.hba_strategy_planned_energy_step') | float(0) %}
+              {%- set kk = (([[(u / est) | round(0, 'ceil') | int, 4] | max, 100] | min) if est > 0 else 20) + 1 %}
+              {#- Estimate from the last plan: time ∝ slots × levels² ; full horizon = 48 hourly slots -#}
+              {%- set per = sm.calc_s / sm.slots / (sm.levels ** 2) if sm.slots else 0 %}
+              {%- set full_n = 48 * ([state_attr('sensor.hba_energy_prices_data', 'datapoints_per_hour') | int(1), 1] | max) %}
+              **Last plan:** {{ sm.slots }} slots × {{ sm.levels }} levels, step {{ '%.2f' | format(sm.step_kwh) }} kWh,
+              took {{ '%.2f' | format(sm.calc_s) }} s.
+              **This setting:** step {{ '%.2f' | format(u / (kk - 1)) if u > 0 else '—' }} kWh ({{ kk }} levels), about
+              {{ '%.1f' | format(per * sm.slots * kk ** 2) }} s now and {{ '%.1f' | format(per * full_n * kk ** 2) }} s with
+              tomorrow's prices ({{ full_n }} slots).{{ ' ⚠️ Over 2 s: choose a larger step.' if per * full_n * kk ** 2 > 2 }}
+              Other steps (with tomorrow's prices):{% for s in [0.1, 0.2, 0.3, 0.5] %}{% set k2 = [[(u / s) | round(0, 'ceil') | int, 4] | max, 100] | min + 1 %} {{ '%.2f' | format(u / (k2 - 1)) }} kWh ≈ {{ '%.1f' | format(per * full_n * k2 ** 2) }} s{{ ';' if not loop.last else '.' }}{% endfor %}{% endif %}</font>
+
+
+              <font color=grey>**Keep a copy of each plan (debug):** every new plan is also stored in
+              `sensor.hba_planned_strategy_debug`, compact enough for the recorder (the plan sensor itself is not
+              recorded). With the history you can look back at what a plan expected (sun, house use, runner-up)
+              after the fact. Off = no data. On ≈ 30–60 plans a day of a few kB each; the recorder purges them
+              with its normal retention.</font>
+      - type: grid
+        cards:
+          - type: markdown
+            text_only: true
+            content: >-
+              <font color=grey>Plan the car, its settings and the car hours are in the [EV Charge](ev-charge) tab.</font>
+  # ── VIEW 7: EV CHARGE ────────────────────────────────────────────────────────
+  - type: sections
+    max_columns: 3
+    title: EV Charge
+    path: ev-charge
+    icon: mdi:car-electric
+    cards: []
+    badges:
+      # Insights mode here too: the Car section's Balance / No car comparison needs it (user 2026-11-22)
+      - type: entity
+        show_name: true
+        show_state: true
+        show_icon: true
+        entity: input_boolean.hba_control_is_debug_mode
+        tap_action:
+          action: toggle
+        name: Insights mode
+      - type: entity
+        show_name: true
+        show_state: true
+        show_icon: true
+        entity: input_boolean.hba_battery_assist_enabled
+        name: Timed EV charge on
+        tap_action:
+          action: more-info
+      - type: entity
+        show_name: true
+        show_state: true
+        show_icon: true
+        entity: binary_sensor.hba_battery_assist_active
+        name: Timed EV charge active
+        tap_action:
+          action: more-info
+    header:
+      card:
+        type: markdown
+        text_only: true
+        content: >-
+          ### EV Charge *(HBA v4.10.1-r28)*
+
+
+          **HBA-specific feature** — not part of HBC. Configures the EV stop
+          trigger and timed battery discharge to support EV charging.
+      layout: center
+      badges_position: top
+      badges_wrap: scroll
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: Car
+            heading_style: title
+            icon: mdi:car-clock
+          - type: markdown
+            text_only: true
+            content: >-
+              <font color=grey>_Lets the plan choose the hours for the active car: the cheapest ones before
+              departure, instead of the batteries and the car competing for them. HBA only decides; the
+              EV project controls the charger. Without this switch the EV project follows its own rules.
+              **Preview only** shows the same plan, including what it does to the batteries, but applies
+              nothing: use it to try settings, or to take the car away from HBA for a while._</font>
+          - type: entities
+            entities:
+              - entity: input_boolean.hba_strategy_planned_car
+                name: Plan the car
+              - type: conditional
+                conditions:
+                  - entity: input_boolean.hba_strategy_planned_car
+                    state: "on"
+                row:
+                  entity: input_boolean.hba_strategy_planned_car_preview
+                  name: Preview only (apply nothing)
+          - type: markdown
+            visibility:
+              - condition: state
+                entity: input_boolean.hba_strategy_planned_car
+                state: "on"
+            content: |-
+              {%- set I = 'sensor.ev_car_info' -%}
+              {%- set lmin = states('input_number.hba_strategy_planned_car_minimum') | float(0) -%}
+              {%- set lnorm = states('input_number.hba_strategy_planned_car_normal') | float(0) -%}
+              {%- set lleft = states('input_number.hba_strategy_planned_car_leftover') | float(0) -%}
+              {%- set grid = is_state('input_boolean.hba_strategy_planned_car_grid', 'on') -%}
+              {%- set following = state_attr(I, 'following') -%}
+              {%- set preview = is_state('input_boolean.hba_strategy_planned_car_preview', 'on') -%}
+              {%- set listens_to = states('input_text.ev_assisted_entity') -%}
+              {%- set status = state_attr('sensor.hba_planned_strategy', 'status') -%}
+              {%- set day_words = ['mon','tue','wed','thu','fri','sat','sun','monday','tuesday','wednesday','thursday','friday','saturday','sunday','none'] -%}
+              {%- set bad = states('input_text.hba_strategy_planned_car_home_days') | lower | regex_findall('[^,; ]+') | reject('in', ['unknown', 'unavailable'] + day_words) | list -%}
+              {%- set p = namespace(l=[]) -%}
+              {%- if following is none -%}
+                {%- set p.l = p.l + ['The EV project is missing or too old (no sensor.ev_car_info). The car is left out of the plan.'] -%}
+              {%- endif -%}
+              {%- if following == false and not preview -%}
+                {%- set p.l = p.l + ['Turn on <b>Follow assisted</b> in the EV project. Until then the car is left out of the plan.'] -%}
+              {%- endif -%}
+              {%- if following == true and listens_to != 'binary_sensor.hba_ev_assist' and not preview -%}
+                {%- set p.l = p.l + ['The EV project listens to <b>' ~ listens_to ~ '</b> instead of binary_sensor.hba_ev_assist.'] -%}
+              {%- endif -%}
+              {%- if not is_state('input_select.hba_strategy', 'Planned') and not preview -%}
+                {%- set p.l = p.l + ['<b>Choose strategy</b> is not Planned: the car follows no plan.'] -%}
+              {%- endif -%}
+              {%- if not is_state('input_select.hba_marstek_master_battery_mode', 'Full control') and not preview -%}
+                {%- set p.l = p.l + ['HBA is not in <b>Full control</b>: the car follows no plan.'] -%}
+              {%- endif -%}
+              {%- if status is not none and status != 'OK' -%}
+                {%- set p.l = p.l + ['The plan has a problem: ' ~ status ~ '.'] -%}
+              {%- endif -%}
+              {%- if following is not none and state_attr(I, 'known') != true -%}
+                {%- set p.l = p.l + ['The active car has no SoC, or is a guest: no plan for this car, the EV project uses its own rules.'] -%}
+              {%- endif -%}
+              {%- if following is not none and state_attr(I, 'capacity_kwh') | float(0) <= 0 -%}
+                {%- set p.l = p.l + ['The active car has no battery capacity set in the EV project.'] -%}
+              {%- endif -%}
+              {%- if following is not none and state_attr(I, 'max_price_on') != false and state_attr(I, 'max_price') | float(0) <= 0 -%}
+                {%- set p.l = p.l + ['The max price in the EV project is 0: every hour counts as above it.'] -%}
+              {%- endif -%}
+              {%- if bad -%}
+                {%- set p.l = p.l + ['Car home in daytime: <b>' ~ bad | join(', ') ~ '</b> is not a day and is ignored.'] -%}
+              {%- endif -%}
+              {%- if lnorm > 0 and lnorm < lmin -%}
+                {%- set p.l = p.l + ['Normal is below Minimum: Minimum counts.'] -%}
+              {%- endif -%}
+              {%- if lnorm <= 0 and grid -%}
+                {%- set p.l = p.l + ['Normal is 0: only Minimum comes from the grid.'] -%}
+              {%- endif -%}
+              {%- if lleft > 0 and lleft < [lmin, lnorm] | max -%}
+                {%- set p.l = p.l + ['Leftover is below Minimum or Normal: solar stops at Leftover.'] -%}
+              {%- endif -%}
+              {%- if lleft <= 0 -%}
+                {%- set p.l = p.l + ['Leftover is 0, which counts as 100 %.'] -%}
+              {%- endif -%}
+              {%- if following is not none and not is_state('binary_sensor.hba_ev_alongside_ready', 'on') -%}
+                {%- set p.l = p.l + ['The batteries do not charge alongside the car (only the sun it leaves): HBA needs ' ~ (state_attr('binary_sensor.hba_ev_alongside_ready', 'missing') or 'its per-phase sensors') ~ ' to keep the phases within the limits (EV Charge → limits, hba_config.yaml).'] -%}
+              {%- endif -%}
+              {%- set fc_t = states('input_text.hba_strategy_solar_forecast_tomorrow_entity_id') | trim -%}
+              {%- if 'forecast_tomorrow' in fc_t and is_state('input_boolean.hba_strategy_planned_car_ask_normal', 'on') -%}
+              {%- set off = namespace(l=[]) -%}
+              {%- for n in range(3, 8) -%}
+                {%- if not has_value(fc_t | replace('forecast_tomorrow', 'forecast_day_' ~ n)) -%}
+                  {%- set off.l = off.l + [n] -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {%- if off.l -%}
+                {%- set p.l = p.l + ['Solcast forecast day ' ~ off.l | join(', ') ~ ': not available. Enable these sensors in Solcast, or a later home day shows no forecast.'] -%}
+              {%- endif -%}
+              {%- endif -%}
+              {%- if preview -%}
+              <ha-alert alert-type="info">Preview only: nothing below is applied.</ha-alert>
+              {%- endif -%}
+              {%- if p.l -%}
+              <ha-alert alert-type="warning">{{ p.l | join('<br>') }}</ha-alert>
+              {%- else -%}
+              <ha-alert alert-type="success">Car settings OK.{{ ' The car is not connected.' if state_attr(I, 'connected') == false }}</ha-alert>
+              {%- endif %}
+              {%- if is_state('input_boolean.hba_strategy_planned_car_battery', 'on')
+                     and not (is_state('input_boolean.ev_car1_compensated', 'on') or is_state('input_boolean.ev_car2_compensated', 'on') or is_state('input_boolean.ev_car3_compensated', 'on')) %}
+              <ha-alert alert-type="info">No car has compensated charging (EV project → Cars → <i>Charging is compensated</i>). Battery energy the car gets beyond its grid hours then counts at the cheapest known price, not the max price.</ha-alert>
+              {%- endif %}
+              {%- set S = 'binary_sensor.hba_ev_solar_allowed' -%}
+              {%- set why = state_attr(S, 'reason') -%}
+              {%- set tgt = state_attr(S, 'target') -%}
+              {%- set txt = {'target': 'allowed, the batteries have what they need until the next charge',
+                             'max': 'allowed, the batteries charge at their maximum',
+                             'export': ('allowed, the plan exports the sun this hour' if is_state(S, 'on') else 'not now, the plan exports the sun this hour (more than it saves)'),
+                             'charge': 'not now, the batteries charge from the grid this hour',
+                             'batteries': 'not yet, the batteries first get ' ~ ('%.1f' | format(tgt | float(0))) ~ ' kWh (now ' ~ ('%.1f' | format(states('sensor.hba_charge_available_energy') | float(0))) ~ ')',
+                             'no plan': 'no plan'} -%}
+              {%- if why and not preview %}
+
+              <small>**Solar for the car:** {{ txt.get(why, why) }}.</small>
+              {%- endif %}
+          - type: entities
+            visibility:
+              - condition: state
+                entity: input_boolean.hba_strategy_planned_car
+                state: "on"
+            entities:
+              - entity: sensor.ev_active_car
+                name: Active car
+              - entity: sensor.ev_car_info
+                name: Car SoC now
+              # Shown as a value, not a slider: tap opens the slider in a dialog. Prod 2026-11-29 05:58: a scroll
+              # on the phone app dragged the row's slider to 0 (departure midnight, Not leaving back to Auto).
+              - type: simple-entity
+                entity: input_number.ev_window_charging_end_hour
+                name: Departure (hour)
+              - entity: input_number.hba_strategy_planned_car_minimum
+                name: Minimum by departure
+              - entity: input_number.hba_strategy_planned_car_normal
+                name: Normal (cheap hours)
+              - entity: input_number.hba_strategy_planned_car_leftover
+                name: Leftover (solar, or the batteries)
+              - entity: input_boolean.hba_strategy_planned_car_grid
+                name: Allow grid charging for Normal
+              - entity: input_boolean.hba_strategy_planned_car_solar_export
+                name: Solar the plan would export
+              - entity: input_boolean.ev_window_max_price_enabled
+                name: Use the max price
+              - entity: input_number.ev_window_charging_max_price
+                name: Max price
+              - entity: input_select.ev_assisted_over_price
+                name: Minimum above the max price
+              - entity: input_text.hba_strategy_planned_car_home_days
+                name: Car home in daytime on
+              - entity: input_select.hba_strategy_planned_car_next_departure
+                name: Next departure
+              - entity: input_boolean.hba_strategy_planned_car_ask_normal
+                name: Ask before Normal
+              - entity: input_select.hba_strategy_planned_car_normal_skip
+                name: Normal from the grid
+              - entity: input_select.hba_strategy_planned_car_priority
+                name: Car hours with charging batteries
+              - type: section
+                label: From the batteries
+              - entity: input_boolean.hba_strategy_planned_car_battery
+                name: Charge the car from the batteries
+              - entity: input_number.hba_strategy_planned_car_battery_end
+                name: Ends before departure
+              - entity: input_datetime.hba_strategy_planned_car_latest_plugin
+                name: Latest plug-in time
+              - entity: input_text.hba_ev_charger_energy_entity_id
+                name: EV charger energy meter (kWh counter)
+          - type: markdown
+            text_only: true
+            visibility:
+              - condition: state
+                entity: input_boolean.hba_strategy_planned_car
+                state: "on"
+            content: >-
+              <font color=grey>**EV charger energy meter:** a kWh counter of the charger (Peblar:
+              `sensor.peblar_ev_charger_lifetime_energy`). A car hour then stops once the planned kWh for that
+              hour are in, so the rest waits for the cheaper hour the plan chose. Empty: a car hour charges at
+              full power until the car's limit or the end of the hour.</font>
+
+
+              <font color=grey>**The three levels** are % of the car's battery, the same for every car.
+              **Minimum:** must be there by departure, at any price, also with grid charging off. **Minimum above
+              the max price:** Charge, Skip those hours, or Ask (a notification with both buttons; no answer
+              means it charges). **Normal:** only with
+              **Allow grid charging for Normal**, in the cheapest hours below the max price. Solar expected on a day the
+              car is home is taken off this amount. **Leftover:** never from the grid. Solar fills the car up
+              to here, and the batteries with *Charge the car from the batteries*. So Minimum ≤ Normal ≤ Leftover, e.g. 40 / 80 / 100.</font>
+
+
+              <font color=grey>**Charge the car from the batteries:** the plan may give the car battery energy
+              (🔋→🚗 in the plan) when a kWh is worth more in the car than sold, used in the house or kept for
+              later — so not when an expensive morning or a better sale needs it, and more easily when tomorrow's
+              sun refills the batteries. What a kWh in the car is worth: the price of a grid hour it saves (that
+              hour then charges less); above those hours, up to Leftover, the max price when the car's charging
+              is **compensated** (EV project → Cars, per car), else the cheapest known price. The house comes first, the
+              rest goes to the car; HBA discharges at the planned power and the EV project lets the car take
+              what would be exported. With **Allow grid charging for Normal** off, energy bought from the grid
+              after plug-in never goes to the car. **Ends before departure:** battery to car stops this many
+              hours before it (grid hours run up to the departure); on a home day it has no deadline, Minimum
+              still does. **Latest plug-in time:** until then the plan may keep battery energy for a car that is
+              not plugged in yet (it counts as plugged in from that time); at that time without the car the
+              energy is free again. With this on, the question at plug-in also comes when Normal is already in,
+              as long as the car is below Leftover.</font>
+
+
+              <font color=grey>**Solar for the car:** the batteries get the sun first, until they have what the
+              plan uses before the next charge; after that the car gets it for the rest of the day (sun the
+              batteries would not use goes straight into the car). Before that the car only gets sun while the
+              batteries charge at their maximum (from 3 minutes, back off after 5 minutes below it). Only where
+              selling pays less than a kWh in the car is worth: the dearest grid hour that sun saves, else the
+              max price. The plan counts that sun (☀️ 🚗 in the plan) and buys that much less from the grid
+              for Normal. **Solar the plan would export:** in an hour the plan exports the sun, the car may take
+              it at that price (off = always exported). In the EV project, set the home battery priority entity to
+              `binary_sensor.hba_batteries_before_ev`: it follows this.</font>
+
+
+              <font color=grey>**Car home in daytime on:** the days the car can catch solar, separated by commas,
+              in English: Mon, Tue, Wed, Thu, Fri, Sat, Sun, or full names. Empty = Sat,Sun; `none` = never.
+              On such a day the departure is no deadline for Normal: it takes the cheapest known hours
+              until the first departure on a day the car is not home. Minimum is still in by the departure.
+              **Next departure:** your own answer for that one departure. *Not leaving* = the car stays,
+              Minimum may wait too. *Leaving* = it goes although the day is in the list. Back to Auto
+              once that departure has passed.</font>
+
+
+              <font color=grey>**Ask before Normal:** a question in the evening when Normal has hours planned:
+              *Not leaving*, *Minimum only* (you leave, Minimum is enough this time) or *Min. until home day*
+              (until the next day the car is home; it shows that day's expected spare solar). On a home
+              day from the list it asks whether the car really stays. No answer means it charges as
+              planned. While Min. until home day runs you get a short notice that Normal stays skipped, or a
+              warning when that day's solar looks too low.
+              **Next departure** and **Normal from the grid** show the answer, and you can set them
+              here too. Solcast gives this for up to 7 days once its day 4 to 7 sensors are enabled.</font>
+
+
+              <font color=grey>**Max price:** Normal never goes above it. Switch and field are the same as in the
+              EV project, so they also count for its own rules. With **Use the max price** off there is no
+              limit, and no question for Minimum either. The car hours show the other choice as well, so you can
+              compare without switching. The employer price is a good value; it changes every month.</font>
+
+
+              <font color=grey>**Departure** is the same field as the end of the charging window in the EV
+              project. Minimum and Normal must fit before it; Leftover has no end, it only limits solar.</font>
+
+
+              <font color=grey>**Effect on the batteries:** in a car hour the batteries do not discharge, and
+              charge only with what the main fuse leaves. Other hours can move as a result. The car hours show
+              this while Preview only is on. The batteries are not charged for the car: that is a later step.</font>
+
+
+              <font color=grey>**The Ask question** comes only with the car connected, not in Preview only,
+              one minute after the plan needs it and again at the reminder time in the EV project. The answer
+              is shown in Minimum above the max price, and goes back to Ask at unplugging or departure.</font>
+
+
+              <font color=grey>**In the EV project:** turn on Follow assisted, and set the end of
+              the charging window (= departure) and per car the capacity and max power. Only the active
+              car counts. A manual force charge always wins.</font>
+      - type: grid
+        cards:
+          - type: markdown
+            visibility:
+              - condition: state
+                entity: input_boolean.hba_strategy_planned_car
+                state: "on"
+            content: |-
+              {%- set R = 'sensor.hba_planned_strategy' -%}
+              {%- set preview = is_state('input_boolean.hba_strategy_planned_car_preview', 'on') -%}
+              {%- set E = 'sensor.hba_planned_car_preview' if preview else R -%}
+              {%- set I = 'sensor.ev_car_info' -%}
+              {%- set plan = state_attr(E, 'plan') or [] -%}
+              {%- set sm = state_attr(E, 'summary') if state_attr(E, 'summary') is mapping else {} -%}
+              {%- set run_sm = state_attr(R, 'summary') if state_attr(R, 'summary') is mapping else {} -%}
+              {%- set now_plan = state_attr(R, 'plan') or [] -%}
+              {%- set car = sm.get('car') or {} -%}
+              {%- set full = sm.get('usable', 0) | float(0) -%}
+              {%- set dl = state_attr(I, 'deadline') | int(0) -%}
+              {%- set dl_n = car.get('dl_norm', 0) | int(0) -%}
+              {%- set dl_n = dl_n if dl_n > dl else dl -%}
+              {%- set cheap = (plan | selectattr('ts', 'lt', dl_n) | sort(attribute='b') | map(attribute='ts') | list)[:3] -%}
+              ### Car hours
+              {{ state_attr(I, 'car_name') or 'Active car' }} · departure {{ dl | timestamp_custom('%a %H:%M') }}{{ ' · not connected' if state_attr(I, 'connected') != true }}
+              {%- if dl_n > dl %}
+
+
+              Car home {{ dl | timestamp_custom('%A') }} ({{ 'Not leaving' if car.get('dep') == 'Not leaving' else 'home-day list' }}): Normal may use the cheapest hours until {{ dl_n | timestamp_custom('%a %H:%M') }}; Minimum {{ 'waits too' if car.get('dl_min', 0) | int(0) > dl else 'is in by the departure' }}.
+              {%- endif %}
+              {%- set bat = car.get('bat') or {} %}
+              {%- if bat.get('on') %}
+
+
+              **🔋→🚗 From the batteries:** {% if bat.get('expected') %}car expected, counts as plugged in from {{ bat.plug }}; {% endif %}{{ bat.kwh }} kWh planned{% if bat.kwh | float(0) > 0.05 %} — worth € {{ '%.2f' | format(bat.value | float(0)) }} in the car, € {{ '%.2f' | format(bat.cost | float(0)) }} out of the batteries{% if bat.get('grid_cut', 0) | float(0) > 0.05 %}, {{ bat.grid_cut }} kWh less from the grid{% endif %}{% endif %}.
+              Above the grid hours, up to Leftover ({{ bat.top }} %): {{ bat.extra }} kWh at € {{ '%.3f' | format(bat.extra_value | float(0)) }} per kWh ({{ 'compensated: the max price' if state_attr(I, 'compensated') == true else 'not compensated: the cheapest known price' }}){{ '; grid energy bought after plug-in stays out of the car' if bat.get('grid_off') }}.
+              {%- endif %}
+
+
+              {% if preview or state_attr(I, 'connected') == true -%}
+              {%- set cmp = car.get('cmp') or {} -%}
+              {%- set setp = states('input_select.hba_strategy_planned_car_priority') -%}
+              {%- set run = car.get('prio', 'Car first') -%}
+              {%- if car.get('kwh', 0) | float(0) > 0.05 and car.get('along') %}
+              **Car hours next to the batteries: {{ run }}**
+              {%- if 'Car first' in cmp and 'Balance' in cmp -%}
+              {%- set d = (cmp['Balance'].total - cmp['Car first'].total) | round(2) %}
+              {{ ' · Auto: ' if setp == 'Auto' else ' · Car first set; ' }}{{ 'Balance' if d > 0 else 'Car first' }} € {{ '%.2f' | format(d | abs) }} more{{ (' (Balance from €0.05 cheaper)' if setp == 'Auto' and run == 'Car first' else (' (Balance kept until Car first is €0.05 cheaper)' if setp == 'Auto' and run == 'Balance' else '')) }}
+
+
+              <small>
+
+              | | Car first | Balance ({{ cmp['Balance'].get('bal', 0) }} h) | No car | Difference |
+              |:--|:--|:--|:--|--:|
+              {%- set ch = namespace(c='', b='') -%}
+              {%- for k in ['Car first', 'Balance'] -%}
+              {%- set t = namespace(l=[]) -%}
+              {%- for h in cmp[k].hours -%}
+                {%- set t.l = t.l + [(h[0] | timestamp_custom('%H:%M')) ~ ' ' ~ '%.1f' | format(h[1])] -%}
+              {%- endfor -%}
+              {%- if k == 'Car first' -%}
+                {%- set ch.c = t.l | join(' · ') -%}
+              {%- else -%}
+                {%- set ch.b = t.l | join(' · ') -%}
+              {%- endif -%}
+              {%- endfor -%}
+              {%- set A = cmp['Car first'] -%}
+              {%- set B = cmp['Balance'] -%}
+              {%- set N = cmp.get('No car') or {} -%}
+              {%- macro df(x, f='%+.2f') -%}{{ f | format(x) if x is number else '—' }}{%- endmacro -%}
+              {%- set pa = A.eur / A.kwh if A.kwh > 0 else none -%}{%- set pb = B.eur / B.kwh if B.kwh > 0 else none %}
+              | Car hours (kWh) | {{ ch.c }} | {{ ch.b }} | — | |
+              | Car kWh · cost | {{ A.kwh }} · € {{ '%.2f' | format(A.eur) }} | {{ B.kwh }} · € {{ '%.2f' | format(B.eur) }} | — | {{ df(B.eur - A.eur) }} |
+              | Car price per kWh | {{ ('€ ' ~ df(pa, '%.3f')) if pa is number else '—' }} | {{ ('€ ' ~ df(pb, '%.3f')) if pb is number else '—' }} | — | {{ df(pb - pa, '%+.3f') if pa is number and pb is number else '—' }} |
+              {%- set cw = car.get('cmp_win') or [] -%}
+              {%- set wtxt = (cw[0] | timestamp_custom('%H:%M') ~ '–' ~ cw[1] | timestamp_custom('%H:%M')) if cw | length == 2 and cw[0] > 0 else 'the car hours' %}
+              | Batteries store {{ wtxt }} | {{ A.bat }} kWh | {{ B.bat }} kWh | {{ (N.bat ~ ' kWh') if N.get('bat') is not none else '—' }} | {{ df(B.bat - A.bat, '%+.1f') }} |
+              | Battery kWh cost out after {{ wtxt }} | {{ ('€ ' ~ df(A.cout, '%.3f')) if A.get('cout') is number else '—' }} | {{ ('€ ' ~ df(B.cout, '%.3f')) if B.get('cout') is number else '—' }} | {{ ('€ ' ~ df(N.cout, '%.3f')) if N.get('cout') is number else '—' }} | {{ df(B.cout - A.cout, '%+.3f') if A.get('cout') is number and B.get('cout') is number else '—' }} |
+              | Batteries + house | € {{ '%.2f' | format(A.plan) }} | € {{ '%.2f' | format(B.plan) }} | {{ ('€ %.2f' | format(N.plan)) if N.get('plan') is number else '—' }} | {{ df(B.plan - A.plan) }} |
+              {%- if A.unmet > 0 or B.unmet > 0 %}
+              | Car kWh that do not fit | {{ A.unmet }} | {{ B.unmet }} | — | {{ df(B.unmet - A.unmet, '%+.1f') }} |
+              {%- endif %}
+              | **Total** | **€ {{ '%.2f' | format(A.total) }}** | **€ {{ '%.2f' | format(B.total) }}** | — | **{{ df(B.total - A.total) }}** |
+              {%- if state_attr(I, 'compensated') == true and N.get('plan') is number %}
+              {%- set mpv = state_attr(I, 'max_price') | float(0) -%}
+              {%- set na = A.eur - A.kwh * mpv + A.plan - N.plan -%}
+              {%- set nb = B.eur - B.kwh * mpv + B.plan - N.plan %}
+              | Compensated (max price € {{ '%.3f' | format(mpv) }}) | € {{ '%.2f' | format(A.kwh * mpv) }} | € {{ '%.2f' | format(B.kwh * mpv) }} | — | {{ df((B.kwh - A.kwh) * mpv) }} |
+              | **Net for you** (+ = costs you) | **€ {{ df(na) }}** | **€ {{ df(nb) }}** | — | **{{ df(nb - na) }}** |
+              {%- endif %}
+
+              {%- set P = cmp[run] if run in cmp else A %}
+              {%- set given = bat.get('value', 0) | float(0) if bat.get('kwh', 0) | float(0) > 0.05 else 0 -%}
+              {%- if N.get('plan') is number %}
+
+              **The car costs the batteries € {{ '%.2f' | format(P.plan + given - N.plan) }}** ({{ run }}: batteries + house € {{ '%.2f' | format(P.plan + given) }} instead of € {{ '%.2f' | format(N.plan) }}{% if given > 0 %}, including the {{ bat.kwh }} kWh they give the car; that energy is worth € {{ '%.2f' | format(given) }} in the car{% endif %}){% if P.get('cout') is number and N.get('cout') is number %}; cost out after the car hours € {{ '%.3f' | format(P.cout) }} instead of € {{ '%.3f' | format(N.cout) }}{% endif %}.
+              {%- elif car.get('cmp_nocar', true) == false %}
+
+              No car: switch on **Insights mode** (Insights view) to have the plan worked out without the car too.
+              {%- endif %}
+
+              <font color=grey>{{ "Compensated = car kWh × the car's max price (EV project: home charging compensated). Net for you = car cost − compensated + what the car costs the batteries (batteries + house − No car); − = you gain, compared with not charging the car here. Car kWh that do not fit are left out. " if state_attr(I, 'compensated') == true and N.get('plan') is number }}Balance = the same plan with Balance in the car hours above Minimum where the batteries charge next to the car (up to Minimum the car always goes first). Difference = Balance − Car first (+ = Balance costs more). No car: the same plan without the car. Stored kWh and cost out are compared over one window for all columns: from the first to the end of the last car hour of either choice. Cost out: what a kWh from the batteries has cost (bought ÷ efficiency, sun at the sell price, + wear). Balance keeps the car charging at a low rate next to the batteries; a large house load (about 2 kW) on a battery phase can still pause the car for about 15 seconds. With Car first that happens less often: the car charges at full power, so the charger can slow it further before it has to pause.</font>
+
+              </small>
+              {%- elif car.get('cmp_other', true) == false and setp == 'Auto' %} · no hour where Balance could pay (no grid charging of the batteries next to the car above Minimum)
+              {%- elif car.get('cmp_other', true) == false %} · Car first set. Switch on **Insights mode** (Insights view) for the comparison with Balance and with no car.
+              {%- elif setp != 'Car first' %} · Balance not possible (needs the batteries' phases and the phase limit for EV charging)
+              {%- endif %}
+              {% endif -%}
+              {%- if car.get('normal_skip') %}
+              Normal skipped: {{ car.get('normal', 0) }} kWh, € {{ '%.2f' | format(car.get('normal_eur', 0)) }} ({{ states('input_select.hba_strategy_planned_car_normal_skip') | lower }}{{ ', until ' ~ car.home_day if is_state('input_select.hba_strategy_planned_car_normal_skip', 'Min. until home day') and car.get('home_day') }}).
+              {% endif -%}
+              {%- if car.get('home_day') %}
+              Next home day {{ car.home_day }}: {{ ('about ' ~ car.home_sun ~ ' kWh spare solar') if car.get('home_sun', -1) >= 0 else 'no forecast yet' }}.
+
+              {% endif -%}
+              {{ states(I) | float(0) | round(0) | int }} % · Minimum {{ car.get('min', 0) }} kWh · from the grid {{ 0 if car.get('normal_skip') else car.get('need', 0) }} kWh · spare solar on the next day {{ car.get('sun', 0) }} kWh{{ ' · ' ~ car.unmet ~ ' kWh not planned (price or hours)' if car.get('unmet') }}{{ ' · not connected: from today\'s SoC' if state_attr(I, 'connected') != true }}
+
+              {% set hk = 'sensor.hba_ev_hour_energy' %}
+              {% if not preview and (state_attr(hk, 'planned') | float(0)) > 0 and state_attr(hk, 'meter') == true %}
+              This hour: {{ states(hk) | float(0) | round(1) }} of {{ state_attr(hk, 'planned') | float(0) | round(1) }} kWh{{ ' — done, the car waits for its next hour' if state_attr(hk, 'done') == true }}.
+
+              {% endif %}
+              {% if car.get('sun_value', 0) | float(0) > 0 -%}
+              Sun into the car today: {{ car.get('sun_kwh', 0) }} kWh where selling pays less than {{ '%.3f' | format(car.sun_value) }} €/kWh (what a kWh in the car is worth now), € {{ '%.2f' | format(car.get('sun_eur', 0)) }} better than exporting{{ (' · ' ~ car.sun_off_grid ~ ' kWh less from the grid') if car.get('sun_off_grid', 0) > 0 }}.
+
+              {% endif -%}
+              Car: {{ car.get('kwh', 0) }} kWh, € {{ '%.2f' | format(car.get('eur', 0)) }} · {{ 'without' if state_attr(I, 'max_price_on') != false else 'with' }} the max price: {{ car.get('alt_kwh', 0) }} kWh, € {{ '%.2f' | format(car.get('alt_eur', 0)) }}
+              {%- if preview and sm.get('plan_cost') is not none and run_sm.get('plan_cost') is not none %}
+
+              Effect on the batteries and the house: € {{ '%+.2f' | format(sm.plan_cost - run_sm.plan_cost) }} compared with the plan that runs now.
+              {%- set moved = namespace(n=0) %}
+              {%- for r in plan %}
+                {%- set was = now_plan | selectattr('ts', 'eq', r.ts) | first | default(none) %}
+                {%- if was is not none and (was.a != r.a or (was.e1 - r.e1) | abs > 0.1) %}
+                  {%- set moved.n = moved.n + 1 %}
+                {%- endif %}
+              {%- endfor %}
+              {{ ' The car changes ' ~ moved.n ~ ' battery hour(s), marked (now ...) below.' if moved.n else ' The car does not change the battery hours.' }}
+              {%- elif not preview %}
+
+              Turn on Preview only to compare the battery plan with and without the car.
+              {%- endif %}
+              {%- else -%}
+              Not connected: these hours show what is possible.
+              {%- endif %}
+
+
+              <small>
+
+              | Time | Price | Solar above house | Car | Batteries | Stored | |
+              |---|---|---|---|---|---|---|
+              {%- set car_kp = (state_attr(I, 'capacity_kwh') | float(0)) / 100 / (state_attr(I, 'efficiency') | float(0.9)) %}
+              {%- set ns_ev = namespace(soc=states(I) | float(-1)) %}
+              {%- for r in plan %}
+              {%- set spare = [r.get('sun', 0) - r.get('load', 0), 0] | max %}
+              {%- if r.get('ev') and ns_ev.soc >= 0 and car_kp > 0 %}
+                {%- set ns_ev.soc = [ns_ev.soc + r.ev / car_kp, r.get('ev_lim') or 100, 100] | min %}
+              {%- endif %}
+              {%- if r.get('ev_sun') and ns_ev.soc >= 0 and car_kp > 0 %}
+                {%- set ns_ev.soc = [ns_ev.soc + r.ev_sun / car_kp, 100] | min %}
+              {%- endif %}
+              {%- set sv = car.get('sun_value', 0) | float(0) %}
+              {%- set best = ('Sun: sell ' ~ '%.3f' | format(r.s) ~ (' < ' if r.s < sv else ' ≥ ') ~ '%.3f' | format(sv) ~ (' → car' if r.s < sv else ' → export')) if spare > 0.5 and r.e1 >= full - 0.2 and sv > 0 and not r.get('ev') else ('Cheapest' if r.ts in cheap else '') %}
+              {%- set was = now_plan | selectattr('ts', 'eq', r.ts) | first | default(none) %}
+              | {{ r.ts | timestamp_custom('%a %H:%M') }} | {{ '%.3f' | format(r.b) }} | {{ ('%.1f' | format(spare)) if spare > 0.05 else '' }} | {{ ('☀️ %.1f kWh sun → ~%d %%' | format(r.ev_sun, ns_ev.soc | round(0) | int)) if r.get('ev_sun') and ns_ev.soc >= 0 and car_kp > 0 else (('☀️ %.1f kWh sun' | format(r.ev_sun)) if r.get('ev_sun') else ((('%.1f kWh → ~%d %%' | format(r.ev, ns_ev.soc | round(0) | int)) ~ (' (limit %d %%)' | format(r.ev_lim) if r.get('ev_lim') and (ns_ev.soc | round(0)) < r.ev_lim else '')) if r.get('ev') and ns_ev.soc >= 0 and car_kp > 0 else (('%.1f kWh → %d %%' | format(r.ev, r.ev_lim)) if r.get('ev') else ''))) }} | {{ r.a }}{{ ' (now ' ~ was.a ~ ')' if preview and was is not none and was.a != r.a }} | {{ '%.1f' | format(r.e1) }}{{ ' (now ' ~ '%.1f' | format(was.e1) ~ ')' if preview and was is not none and (was.e1 - r.e1) | abs > 0.1 }} | {{ best }} |
+              {%- endfor %}
+
+              </small>
+      - type: grid
+        cards:
+          - type: heading
+            icon: mdi:power-plug-off
+            heading: EV Stop Trigger
+            heading_style: title
+          - type: markdown
+            content: '---'
+            grid_options:
+              columns: full
+            text_only: true
+          - type: markdown
+            content: >-
+              <font color=grey>The Stop Trigger will OVERRULE ALL active
+              strategies.
+
+              _E.g. use to disengage your home batteries when EV is
+              charging_</font>
+            text_only: true
+          - type: entities
+            entities:
+              - entity: input_text.hba_strategy_ev_sensor_entity_id
+                secondary_info: none
+          - type: markdown
+            content: >-
+              <font color=grey>Enter the `entity_id` of an `input_boolean` or
+              `on/off template_sensor` in the field above</font>
+            text_only: true
+          - type: tile
+            entity: binary_sensor.hba_ev_is_active
+            name: EV stop trigger
+            vertical: false
+            features_position: bottom
+            grid_options:
+              columns: full
+          - type: markdown
+            content: >-
+              <font color=grey>The EV stop trigger indicates the EV is charging.
+              Trigger **on** = batteries follow the strategy selected below
+              instead of the active strategy.</font>
+            text_only: true
+          - type: tile
+            entity: input_select.hba_control_strategy_during_ev_charge
+            name: Strategy during EV charge
+            color: blue
+            vertical: false
+            features_position: bottom
+            grid_options:
+              columns: full
+          - type: markdown
+            content: >-
+              <font color=grey>**Full stop** — batteries idle while the EV charges.
+              **Standby / peak shave** — idle, but still respond to import/export
+              power limits. **Charge PV** — charge the solar surplus the EV cannot
+              take (e.g. between 1-phase max and the 3-phase switch threshold);
+              discharge stays disabled, so the batteries never compete with the
+              charger. **Charge alongside EV** — the normal strategy keeps
+              running (it decides whether the batteries charge, e.g. a cheap hour)
+              but never discharges into the car; below the battery-priority energy
+              the batteries charge at full power and the charger's load balancing
+              slows the car, above it the batteries only use what is left under
+              the phase limit.</font>
+            text_only: true
+          - type: entities
+            entities:
+              - entity: input_number.hba_ev_battery_priority_energy
+                name: Batteries first below
+              - entity: input_number.hba_ev_phase_current_limit
+                name: Car-first limit per phase
+              - entity: input_number.hba_ev_max_current
+                name: Car max current per phase
+              - entity: binary_sensor.hba_ev_charge_alongside
+                name: Charging alongside now
+                secondary_info: none
+              - type: attribute
+                entity: binary_sensor.hba_ev_charge_alongside
+                attribute: mode
+                name: Priority now
+              - entity: binary_sensor.hba_batteries_before_ev
+                name: Batteries before EV now (for EV solar charging)
+                secondary_info: none
+            visibility:
+              - condition: state
+                entity: input_select.hba_control_strategy_during_ev_charge
+                state: "Charge alongside EV"
+          - type: markdown
+            content: >-
+              <font color=grey>**Batteries first below**: usable energy (kWh above
+              the discharge cutoffs) the batteries may claim before the car, e.g.
+              what the house needs at night; 0 = the car always first.
+              **Car-first limit per phase**: set just below where your charger's load
+              balancing starts slowing the car (a Peblar at ~22.5 A). Only applies while
+              the car charges; not the same as the **main fuse limit** (Advanced settings,
+              now {{ states('input_number.hba_phase_current_limit') | float(0) | round(0) | int }} A),
+              which applies always and should be higher. Set each
+              battery's **phase** in Advanced settings — as your P1 meter numbers
+              the phases, which may differ from the labels in the meter cupboard.
+              **Check it:** let one battery charge or discharge at a steady power
+              with the others idle; only that phase's `sensor.p1_meter_power_lX`
+              should move by about that amount. **Car max current**: with the
+              charger's power defined (`sensor.ev_charger_power` or per phase, see
+              hba_config.yaml) HBA keeps that room free for the car, so after the
+              charger's load balancing throttled it, it goes straight back to full
+              speed. Requires an EV charger with its own load balancing measuring the
+              whole connection.</font>
+            text_only: true
+            visibility:
+              - condition: state
+                entity: input_select.hba_control_strategy_during_ev_charge
+                state: "Charge alongside EV"
+          - type: markdown
+            content: >-
+              <ha-alert alert-type="warning">Per-phase limits (main fuse limit, Charge alongside EV) are missing per-phase grid power: {{ state_attr('sensor.hba_phase_room', 'missing_sensors') }}. Define them in packages/hba/hba_config.yaml (like sensor.p1_meter_power, positive = import — see hba_config.yaml.example). Until then the batteries do not charge or discharge on those phases while such a limit applies.</ha-alert>
+            grid_options:
+              columns: full
+            visibility:
+              - condition: state
+                entity: binary_sensor.hba_phase_sensors_missing
+                state: "on"
+          - type: entities
+            entities:
+              - entity: input_text.hba_strategy_ev_saturated_entity_id
+                name: EV charger saturated entity
+                secondary_info: none
+            visibility:
+              - condition: state
+                entity: input_select.hba_control_strategy_during_ev_charge
+                state: "Charge PV"
+          - type: markdown
+            content: >-
+              <font color=grey>**Saturated entity**: a binary_sensor from the
+              EV side that is on when the charger cannot take more power
+              (pinned at its current limit or derated by load balancing). When
+              set, Charge PV only runs while the charger is saturated, so the
+              batteries never compete with the charger's own regulation.
+              Example: `binary_sensor.ev_charger_saturated`. Leave empty to
+              run Charge PV whenever the EV charges.</font>
+            text_only: true
+            visibility:
+              - condition: state
+                entity: input_select.hba_control_strategy_during_ev_charge
+                state: "Charge PV"
+
+      - type: grid
+        cards:
+          - type: heading
+            icon: mdi:car-electric
+            heading: Timed EV charge
+            heading_style: title
+          - type: markdown
+            content: '---'
+            grid_options:
+              columns: full
+            text_only: true
+          - type: markdown
+            content: >-
+              <font color=grey><i>Discharges batteries during a configured time
+              window to direct that capacity to an EV charger — useful when you
+              have excess battery reserves and want to maximize EV charge before
+              the car is needed. Stops automatically when SoC drops below the
+              configured minimum.</i>
+
+
+              <b>To start/stop EV charging:</b> create an automation triggered
+              by <code>binary_sensor.hba_battery_assist_active</code> turning
+              <b>on</b> (start charging) and <b>off</b> (stop charging).</font>
+            text_only: true
+          - type: tile
+            entity: input_boolean.hba_battery_assist_enabled
+            name: Timed EV charge on
+            color: blue
+            vertical: false
+            hide_state: true
+            features_position: bottom
+            grid_options:
+              columns: full
+          - type: tile
+            entity: binary_sensor.hba_battery_assist_active
+            name: Timed EV charge active
+            vertical: false
+            features_position: bottom
+            grid_options:
+              columns: full
+          - type: entities
+            entities:
+              - entity: input_datetime.hba_battery_assist_start_time
+                name: Start time
+              - entity: input_datetime.hba_battery_assist_end_time
+                name: End time
+              - entity: input_number.hba_battery_assist_min_soc
+                name: Minimum SoC (stop threshold)
+              - entity: sensor.hba_average_battery_soc
+                name: Current average SoC
+                secondary_info: none
+              - entity: sensor.hba_battery_assist_reserved_energy
+                name: Energy reserved for home (above hardware cutoff)
+                secondary_info: none
+              - entity: input_number.hba_battery_assist_max_discharge_power
+                name: Max discharge power (0 = battery maximum)
+                secondary_info: none
+              - entity: input_text.hba_battery_assist_car_connected_entity
+                name: Car connected entity (optional)
+                secondary_info: none
+              - type: divider
+              - entity: script.hba_apply_battery_assist_defaults
+                name: Apply section defaults
+                icon: mdi:cog-refresh
+                secondary_info: last-triggered
+                tap_action:
+                  action: perform-action
+                  perform_action: script.turn_on
+                  target:
+                    entity_id: script.hba_apply_battery_assist_defaults
+                  confirmation:
+                    text: >-
+                      Reset Timed EV charge settings to defaults? Your other HBA
+                      settings will not be affected.
+          - type: tile
+            entity: binary_sensor.hba_grid_exporting_sustained
+            name: Grid exporting sustained (overflow guard)
+            vertical: false
+            features_position: bottom
+            grid_options:
+              columns: full
+          - type: markdown
+            content: >-
+              <font color=grey>When <b>Grid exporting sustained</b> turns on
+              (grid export >1 kW for 2+ min with batteries discharging), the
+              timed EV charge temporarily switches to self-consumption to avoid
+              unnecessary grid feed-in.</font>
+            text_only: true
+
+  # ── VIEW 8: NOTIFICATIONS ────────────────────────────────────────────────────
+  - type: sections
+    max_columns: 3
+    title: Notifications
+    path: notifications
+    icon: mdi:bell-outline
+    cards: []
+    header:
+      card:
+        type: markdown
+        text_only: true
+        content: >-
+          ### Notifications *(HBA v4.10.1-r28)*
+
+
+          **HBA-specific feature** — not part of HBC. Configure where HBA
+          sends notifications (unexpected grid export, HBC conflicts, etc.).
+      layout: center
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: Notifications
+            heading_style: title
+            icon: mdi:bell-outline
+          - type: markdown
+            content: '---'
+            grid_options:
+              columns: full
+            text_only: true
+          - type: markdown
+            content: >-
+              <ha-alert alert-type="warning"><strong>Notify action
+              invalid</strong><br>The value in
+              <code>input_text.hba_notify_entity_id</code> is not a valid legacy
+              notify service. Use <code>notify.mobile_app_*</code> — not a
+              modern notify entity. HBA notifications fall back to persistent
+              notifications until you correct it.<br><br>Current value:
+              <code>{{ states('input_text.hba_notify_entity_id') }}</code><br>
+              Available: <code>{{
+              state_attr('binary_sensor.hba_notify_target_invalid',
+              'available_notify_services') | join(', ') or '(none found)'
+              }}</code></ha-alert>
+            text_only: true
+            grid_options:
+              columns: full
+            visibility:
+              - condition: state
+                entity: binary_sensor.hba_notify_target_invalid
+                state: "on"
+          - type: tile
+            entity: input_boolean.hba_notifications_enabled
+            name: Notifications enabled
+            color: blue
+            vertical: false
+            hide_state: true
+            features_position: bottom
+            grid_options:
+              columns: full
+          - type: entities
+            entities:
+              - entity: input_text.hba_notify_entity_id
+                secondary_info: none
+                name: Notify action
+              - entity: binary_sensor.hba_notify_target_invalid
+                name: Validation
+                icon: mdi:check-decagram
+              - type: divider
+              - type: button
+                name: Send test notification
+                icon: mdi:bell-ring-outline
+                action_name: Send
+                tap_action:
+                  action: perform-action
+                  perform_action: script.turn_on
+                  target:
+                    entity_id: script.hba_notify_test
+          - type: markdown
+            content: >-
+              <font color=grey>Enter a legacy <code>notify.mobile_app_*</code>
+              service name. Leave empty to use persistent notifications (HA
+              notification bell). Do not enter a modern notify entity — use the
+              <code>mobile_app_</code> service name instead.<br>Available:
+              <code>{{
+              state_attr('binary_sensor.hba_notify_target_invalid',
+              'available_notify_services') | join(', ') or 'none found'
+              }}</code></font>
+            text_only: true
+          - type: heading
+            heading: Notification automations
+            heading_style: subtitle
+            icon: mdi:robot-outline
+            grid_options:
+              columns: full
+          - type: custom:auto-entities
+            card:
+              type: entities
+              show_header_toggle: false
+            filter:
+              include:
+                - entity_id: "automation.hba_*notif*"
+            sort:
+              method: friendly_name
+            grid_options:
+              columns: full
   - type: sections
     max_columns: 3
     title: Insights
@@ -2460,7 +3786,7 @@ views:
         type: markdown
         text_only: true
         content: >-
-          ### Insights *(HBA v4.10.1-r27)*
+          ### Insights *(HBA v4.10.1-r28)*
 
           Need help figuring out what is going on?
 
@@ -2468,6 +3794,22 @@ views:
           📘 [Troubleshooting documentation
           (HBC)](https://docs.homebatterycontrol.com/07-troubleshooting.html)
     sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: Decisions
+            heading_style: title
+            icon: mdi:notebook-outline
+          - type: markdown
+            content: >-
+              Why HBA did what it did: every Planned re-plan with what changed, each change of what runs,
+              BMS limits and other limits that cut the battery power. Kept as long as the recorder keeps its history.
+          - type: logbook
+            target:
+              entity_id: sensor.hba_decision_log
+            hours_to_show: 24
+            grid_options:
+              columns: full
       - type: grid
         cards:
           - type: heading
@@ -2482,8 +3824,7 @@ views:
               {#- EV/assist overrides preempt the configured strategy entirely — don't
                   render the configured strategy as their parent node. -#}
               {% set overridden = parts | length > 0 and (
-                   parts[0].startswith('During EV charge')
-                   or parts[0].startswith('EV stop trigger')
+                   parts[0].startswith('EV charging')
                    or parts[0].startswith('Timed EV charge')) -%}
               {% set skip_first = parts | length > 0 and parts[0] == strategy -%}
               {% set show_parts = parts[1:] if skip_first else parts -%}
@@ -2502,11 +3843,11 @@ views:
               {%- endif %}
               {%- if is_state('binary_sensor.hba_battery_assist_waiting', 'on') %}
 
-              ⏳ **Timed EV charge — waiting for EV** (assist push suspended; the flow above is the fallback strategy)
+              ⏳ **Timed EV charge — waiting for EV** (discharge to the car paused; the flow above is the fallback strategy)
               {%- endif %}
               {%- if is_state('binary_sensor.hba_battery_assist_stalled', 'on') %}
 
-              🛑 **Timed EV charge — stalled** (batteries not delivering; EV released, assist auto-retries after the 30-min hold-off)
+              🛑 **Timed EV charge — stalled** (batteries not delivering; EV released, tries again after 30 minutes)
               {%- endif %}
           - type: heading
             heading: Controller state
@@ -2575,6 +3916,8 @@ views:
                 name: Power groups
               - entity: binary_sensor.hba_power_limits_not_restored
                 name: Limits not restored after restart
+              - entity: binary_sensor.hba_charge_goal_conflict
+                name: Charge goal conflict
               - entity: binary_sensor.hba_ev_charge_alongside
                 name: Charging alongside EV
               - type: attribute
@@ -2589,7 +3932,7 @@ views:
                 name: Discharge limited by
             show_header_toggle: false
           - type: heading
-            heading: Timed EV Charge
+            heading: Timed EV charge
             heading_style: title
             icon: mdi:battery-arrow-up
             visibility:
@@ -2658,17 +4001,18 @@ views:
               {%- set d = state_attr(S, 'discharge') or {} -%}
               {%- set full = state_attr(S, 'full') or [] -%}
               {%- set empty = state_attr(S, 'empty') or [] -%}
+              {%- set latched = state_attr(S, 'latched') or [] -%}
               {%- set lead = state_attr(S, 'leaders') or {} -%}
               {%- set pr = state_attr(S, 'problems') or [] -%}
               **{{ states(S) }}**{{ ' — ' ~ (pr | join('; ')) if pr else '' }}
               {% for G, x in g.items() %}
-              **Group {{ G }}** — {{ x.policy }}, max {{ x.max_power }} W{{ ' · leader charge M' ~ lead[G ~ '_charge'] if (G ~ '_charge') in lead else '' }}{{ ' · leader discharge M' ~ lead[G ~ '_discharge'] if (G ~ '_discharge') in lead else '' }}{% set st = x.members | select('in', full + empty) | list %}
+              **Group {{ G }}** — {{ x.policy }}, max {{ x.max_power }} W{{ ' · leader charge M' ~ lead[G ~ '_charge'] if (G ~ '_charge') in lead else '' }}{{ ' · leader discharge M' ~ lead[G ~ '_discharge'] if (G ~ '_discharge') in lead else '' }}{% set st = x.members | select('in', full + empty + latched) | list %}
 
               | | Charge set / read | Discharge set / read |{{ ' State |' if st }}
               |---|---|---|{{ '---|' if st }}
               {% for b in x.members -%}
               {%- set k = b | string -%}
-              | M{{ b }} | {{ c[k] if k in c else '–' }} / {{ states('sensor.marstek_m' ~ b ~ '_max_charge_power_number') }} | {{ d[k] if k in d else '–' }} / {{ states('sensor.marstek_m' ~ b ~ '_max_discharge_power_number') }} |{% if st %} {{ 'full ' if b in full else '' }}{{ 'empty' if b in empty else '' }} |{% endif %}
+              | M{{ b }} | {{ c[k] if k in c else '–' }} / {{ states('sensor.marstek_m' ~ b ~ '_max_charge_power_number') }} | {{ d[k] if k in d else '–' }} / {{ states('sensor.marstek_m' ~ b ~ '_max_discharge_power_number') }} |{% if st %} {{ 'full ' if b in full else '' }}{{ 'latched until 18 %' if b in latched else ('empty' if b in empty else '') }} |{% endif %}
               {% endfor %}
               {% endfor -%}
             visibility:
@@ -2696,7 +4040,7 @@ views:
               {% endfor %}
               <font color=grey>The most each battery could do now (what the strategy asks for is not counted), in battery order: a phase limit is shared by the batteries on that phase.</font>
           - type: heading
-            heading: Per-phase limits (fuse / Charge alongside EV)
+            heading: Per-phase limits
             heading_style: title
             icon: mdi:car-battery
             visibility:
@@ -2728,10 +4072,13 @@ views:
 
               Car's power: **{{ state_attr('sensor.hba_phase_room', 'ev_source') }}** · car max {{ states('input_number.hba_ev_max_current') | float(0) | int }} A per phase
 
-              Main fuse limit: **{{ (fuse | round(1) ~ ' A') if fuse > 0 else 'off' }}**
+              Main fuse limit: **{{ (fuse | round(1) ~ ' A') if fuse > 0 else 'off' }}**{{ (' · car-first limit **' ~ (lim | round(0) | int) ~ '&nbsp;A**') if is_state('input_select.hba_control_strategy_during_ev_charge', 'Charge alongside EV') }}
 
-              | Phase | Grid | Car-first limit | Held for car | Room (car first) | Fuse room charge / discharge | Batteries |
-              |---|---|---|---|---|---|---|
+              {%- set car = is_state('input_select.hba_control_strategy_during_ev_charge', 'Charge alongside EV') -%}
+              {%- set fz = fuse > 0 %}
+
+              | Phase | Batteries | Grid A |{{ ' Car room W | Held for car W |' if car }}
+              |---|---|---|{{ '---|---|' if car }}
               {% for n in ['L1', 'L2', 'L3'] -%}
               {%- set l = n | lower -%}
               {%- set v = states('sensor.p1_meter_voltage_' ~ l) | float(0) -%}
@@ -2740,8 +4087,16 @@ views:
               {%- for i in range(1, states('input_number.hba_battery_count') | int(1) + 1) if states('input_select.hba_marstek_m' ~ i ~ '_phase') == n -%}
                 {%- set ns.b = ns.b + ['M' ~ i] -%}
               {%- endfor -%}
-              | {{ n }} | {{ ((states('sensor.p1_meter_power_' ~ l) | float(0)) / v) | round(1) ~ '&nbsp;A' if has_value('sensor.p1_meter_power_' ~ l) else 'no sensor' }} | {{ lim }}&nbsp;A | {{ hold[n] ~ '&nbsp;W' if n in hold else '–' }} | {{ room[n] ~ '&nbsp;W' if n in room else '–' }} | {{ (fc[n] ~ ' / ' ~ fd[n] ~ '&nbsp;W') if n in fc else '–' }} | {{ ns.b | join(', ') or '–' }} |
+              | {{ n }} | {{ ns.b | join(', ') or '–' }} | {{ ((states('sensor.p1_meter_power_' ~ l) | float(0)) / v) | round(1) if has_value('sensor.p1_meter_power_' ~ l) else 'no sensor' }} |{% if car %} {{ room[n] if n in room else '–' }} | {{ hold[n] if n in hold else '–' }} |{% endif %}
               {% endfor %}
+              {%- if fz %}
+
+              | Phase | Fuse room charge W | Fuse room discharge W |
+              |---|---|---|
+              {% for n in ['L1', 'L2', 'L3'] -%}
+              | {{ n }} | {{ fc[n] if n in fc else '–' }} | {{ fd[n] if n in fd else '–' }} |
+              {% endfor %}
+              {%- endif %}
               {%- if miss %}⚠ Missing: {{ miss }}{% endif %}
             visibility:
               - condition: or
@@ -2788,7 +4143,7 @@ views:
               - entity: sensor.hba_total_max_discharge_power
                 name: Max discharge power
               - entity: sensor.hba_time_remaining
-                name: Time remaining (discharge)
+                name: Battery time remaining
             show_header_toggle: false
 
       - type: grid
@@ -3104,6 +4459,421 @@ views:
                     state: "Solar-aware"
 
 
+
+      # ── Planned: why each slot got its strategy (sensor.hba_planned_strategy) ──
+      - type: grid
+        cards:
+          - type: heading
+            heading: Planned — decisions
+            heading_style: title
+            icon: mdi:scale-balance
+          - type: markdown
+            content: |-
+              {%- set E = 'sensor.hba_planned_strategy' -%}
+              {%- set plan = state_attr(E, 'plan') or [] -%}
+              {%- set sm = state_attr(E, 'summary') -%}
+              {%- if sm is mapping %}
+              <small>**Assumed:** usable {{ sm.usable }} kWh · charge {{ sm.charge_kw }} kW · discharge {{ sm.discharge_kw }} kW · efficiency {{ sm.efficiency }} % · house {{ ('per hour from ' ~ sm.house_profile_days ~ ' days') if sm.get('house_profile_days', 0) | int(0) > 0 else (sm.house_w ~ ' W') }} · reserve {{ sm.reserve }} kWh · wear €{{ sm.wear }}/kWh · energy left at the end valued at €{{ sm.end_value }}/kWh{{ (' (lowest buy price of the last 12 h, €' ~ sm.end_buy ~ ', × efficiency)') if sm.get('end_buy') is not none }}
+
+              {%- macro res(v) -%}{{ ('you earn €%.2f' | format(-v)) if v < 0 else ('you pay €%.2f' | format(v)) }}{%- endmacro %}
+              **Expected until {{ sm.until | timestamp_custom('%a %H:%M') }}** <font color=grey>(all electricity: house, batteries, sun, and what is left in the batteries at the end)</font>: with the plan {{ res(sm.plan_cost) }} · with Self-consumption only {{ res(sm.sc_cost) }} → the plan is **€{{ '%.2f' | format(sm.gain | abs) }} {{ 'better' if sm.gain >= 0 else 'worse' }}**</small>
+              {%- else %}
+              <small>No plan yet ({{ states(E) }}).</small>
+              {%- endif %}
+
+              {%- if state_attr('sensor.ev_car_soc', 'held') == true %}
+
+              <small>⚠️ **Car SoC {{ states('sensor.ev_car_soc') }} % is kept** since {{ state_attr('sensor.ev_car_soc', 'lost') | int(0) | timestamp_custom('%H:%M') }}: the car integration ({{ state_attr('sensor.ev_car_soc', 'entity') }}) has no value now. Kept up to 15 minutes.</small>
+              {%- endif %}
+              {%- set rp = state_attr(E, 'replans') or [] %}
+              {%- if rp | length > 0 %}
+              {%- set rn = namespace(c={}) -%}
+              {%- for x in rp -%}
+                {%- set k = x.r if not x.r.startswith('off by') else 'off the plan (drift)' -%}
+                {%- set rn.c = rn.c | combine({k: rn.c.get(k, 0) + 1}) -%}
+              {%- endfor %}
+
+              <small>**Re-plans last 24 h: {{ rp | length }}** — {% for k, v in rn.c.items() | sort(attribute='1', reverse=true) %}{{ k }} {{ v }}{{ ' · ' if not loop.last }}{% endfor %}</small>
+              {%- endif %}
+
+              <small><small>
+
+              | Time | Strategy | Runner-up | Better by € (whole hour) | Better by per kWh | Cost out € | Sun kWh | House kWh |
+              |:--|:--|:--|--:|--:|--:|--:|--:|
+              {%- set ns = namespace(day='') -%}
+              {%- for r in plan %}
+              {%- set d = r.ts | timestamp_custom('%a') %}
+              | {{ (d ~ ' ') if d != ns.day else '' }}{{ r.ts | timestamp_custom('%H:%M') }} | {{ r.a }}{{ (' → ' ~ '%.1f' | format(r.e1) ~ ' kWh') if r.get('part') }} | {{ r.get('alt') or '—' }} | {{ ('tie' if r.adv < 0.0015 else '%.3f' | format(r.adv)) if r.get('adv') is not none else '—' }} | {% set de = (r.e1 - r.get('alt_e1', r.e1)) | abs %}{{ '%.3f' | format(r.adv / de) if r.get('adv') is not none and r.adv >= 0.0015 and de > 0.1 else '—' }} | {{ '%.3f' | format(r.c) if r.c is number else '—' }} | {{ '%.1f' | format(r.get('sun', 0)) }} | {{ '%.1f' | format(r.get('load', 0)) }} |
+              {%- set ns.day = d %}
+              {%- endfor %}
+
+              </small></small>
+          - type: markdown
+            text_only: true
+            content: >-
+              <small><font color=grey>**Better by (whole hour):** how much more the runner-up would
+              cost in total — all energy of this hour, plus what it does to the hours after it (e.g.
+              not selling 7 kWh at the peak means selling them later, cheaper). **Better by per kWh:**
+              that amount divided by the energy the two options differ in — how clear the decision is,
+              NOT the profit (e.g. selling at 07:00 vs keeping it for a later sale: 0.011; the profit
+              against what the energy cost is in the plan table). A Sell whose value here is below the
+              **Minimum advantage of selling** setting becomes the runner-up. **Tie:** the options do
+              the same here (e.g. a full battery); the label is then chosen by what a stored kWh is
+              worth. A small amount means a close call that can flip with a small price or forecast
+              change. **Cost out:** what a kWh from the battery has cost after this slot (bought ÷
+              efficiency, sun at the sell price, + wear), carried over between plans. **Sun / House:**
+              what the plan assumed for that slot.</font></small>
+
+      # ── Cold batteries per hour (summary 'cell' of sensor.hba_planned_strategy; experimental setting) ──
+      - type: grid
+        cards:
+          - type: heading
+            heading: Cold batteries per hour
+            heading_style: title
+            icon: mdi:snowflake-thermometer
+          - type: markdown
+            content: |-
+              {%- set E = 'sensor.hba_planned_strategy' -%}
+              {%- set c = (state_attr(E, 'summary') or {}).get('cell') -%}
+              {%- set plan = state_attr(E, 'plan') or [] -%}
+              {%- if c -%}
+              {%- set ec = ((state_attr(E, 'summary') or {}).get('efficiency', 83) | float(83) / 100) ** 0.5 -%}
+              {%- set tp = c.get('tp') or {} -%}
+              {%- set kw = c.get('kw') or {} -%}
+              {%- set ns = namespace(day='', rows=[], tot=0) -%}
+              {%- for r in plan -%}
+                {%- set x = '' -%}
+                {%- if r.a == 'Charge' -%}
+                  {%- set later = plan | selectattr('a', 'eq', 'Charge') | selectattr('ts', 'ge', r.ts)
+                      | selectattr('ts', 'lt', r.ts + 6 * 3600) | list -%}
+                  {%- set lo = later | sort(attribute='b') | first -%}
+                  {#- from the grid: what goes in minus the sun the house does not use -#}
+                  {%- set kwh = [([r.e1 - r.e0, 0] | max) / ec - ([r.get('sun', 0) - r.get('load', 0), 0] | max), 0]
+                      | max -%}
+                  {%- if r.b - lo.b > 0.0005 and kwh > 0.05 -%}
+                    {%- set ns.tot = ns.tot + kwh * (r.b - lo.b) -%}
+                    {%- set x = '+€%.2f (€%.3f/kWh) vs %s'
+                        | format(kwh * (r.b - lo.b), r.b - lo.b, lo.ts | timestamp_custom('%H:%M')) -%}
+                  {%- endif -%}
+                {%- endif -%}
+                {%- set d = r.ts | timestamp_custom('%a') -%}
+                {%- set ns.rows = ns.rows + ['| ' ~ ((d ~ ' ') if d != ns.day else '')
+                    ~ r.ts | timestamp_custom('%H:%M')
+                    ~ ' | ' ~ r.a ~ ((' +%.1f kWh' | format([r.e1 - r.e0, 0] | max)) if r.a == 'Charge' else '')
+                    ~ ' | ' ~ (('%.1f °C' | format(tp[r.ts | string])) if (r.ts | string) in tp else '—')
+                    ~ ' | ' ~ (('%.1f kW' | format(kw[r.ts | string])) if (r.ts | string) in kw else '—')
+                    ~ ' | ' ~ (x or '') ~ ' |'] -%}
+                {%- set ns.day = d -%}
+              {%- endfor -%}
+              <small>**Room {{ c.room | round(1) }} °C** · {{ c.get('slots', 0) }} slots with another BMS limit than now{{
+                (' · charging before the cheapest Charge hour: **+€%.2f**' | format(ns.tot)) if ns.tot > 0 }}</small>
+
+              <small><small>
+
+              | Time | Strategy | Warmest cell | Max charge | Extra vs cheapest Charge hour |
+              |:--|:--|--:|--:|:--|
+              {{ ns.rows | join('\n') }}
+
+              </small></small>
+              {%- else -%}
+              <font color=grey>_Off. For batteries in a cold room: set **Battery room temperature sensor** in the Planned view (Cold batteries, experimental); the plan then predicts the warmest cell per hour and this table shows it._</font>
+              {%- endif %}
+          - type: markdown
+            text_only: true
+            content: >-
+              <small><font color=grey>**Warmest cell:** what the plan expects for the warmest cell of the
+              warmest battery at the start of the hour, at the energy the plan has stored then (cooling
+              toward the room, warming ~3.8 °C per kWh charged). **Max charge:** what all batteries
+              together may charge at that moment (BMS limit by that temperature and the charge level, your
+              power limits included); after an early Charge this goes up. **Extra vs cheapest Charge
+              hour:** for a Charge hour that is dearer than the cheapest Charge hour in the 6 hours from
+              it: the kWh from the grid × the price difference, for the whole hour (per kWh in brackets). Stored sun
+              costs the sell price (it is not
+              exported), but it is stored either way, so it is not part of the difference. **+X kWh:** what the
+              batteries store in that hour. It is what charging then instead of in that cheapest
+              hour costs: the most that warming the cells can cost, because it also counts hours the plan
+              charges in anyway (not enough power to do it all in the cheapest hour). The plan only
+              charges earlier when the whole night gets cheaper by it.</font></small>
+
+      # ── House use per hour of the day (sensor.hba_house_load_profile) ──
+      - type: grid
+        cards:
+          - type: heading
+            heading: House use per hour
+            heading_style: title
+            icon: mdi:home-clock-outline
+          - type: markdown
+            content: |-
+              {%- set P = 'sensor.hba_house_load_profile' -%}
+              {%- set p = state_attr(P, 'profile') -%}
+              {%- set nost = state_attr(P, 'no_statistics') or [] -%}
+              {%- if nost | length > 0 %}
+              <ha-alert alert-type="warning">No history (long-term statistics) for {{ nost | join(', ') }} — counted as 0 in the profile. For the EV charger that makes car charging count as house use: pick a sensor that is recorded, e.g. the charger's own power sensor.</ha-alert>
+              {% endif -%}
+              {%- if p is sequence and p is not string and p | length == 24 -%}
+              {%- set top = [p | reject('none') | max, 1] | max -%}
+              <small>Average per hour from {{ state_attr(P, 'days_used') }} days{% if state_attr(P, 'skipped_days') %} — skipped as absent or incomplete: {{ state_attr(P, 'skipped_days') | map('regex_replace', '^[0-9]{4}-([0-9]{2})-([0-9]{2})$', '\\2-\\1') | join(', ') }}{% endif %}</small>
+
+              <small><small>
+
+              | Hour | W | |
+              |:--|--:|:--|
+              {%- for w in p %}
+              | {{ '%02d' | format(loop.index0) }}:00 | {{ w if w is not none else '—' }} | {{ '█' * ((w / top * 16) | round(0) | int) if w is not none else '' }} |
+              {%- endfor %}
+
+              </small></small>
+              {%- else -%}
+              <font color=grey>_No profile yet — the plan uses the average house load above. The profile is
+              calculated every night at 03:15 (and after a restart) from the last weeks: grid (P1) +
+              batteries + solar − EV charger, skipping days below 60 % of a normal day (absent)._</font>
+              {%- endif %}
+  # ── VIEW: SAVINGS ───────────────────────────────────────────────────────────
+  - type: sections
+    max_columns: 2
+    title: Savings
+    path: savings
+    icon: mdi:piggy-bank-outline
+    header:
+      card:
+        type: markdown
+        content: '### Savings *(HBA v4.10.1-r28)*'
+        text_only: true
+    cards: []
+    sections:
+
+      # Saved compared with no batteries (sensor.hba_savings is a running total; the cards show the change)
+      - type: grid
+        cards:
+          - type: heading
+            heading: Compared with no batteries
+            heading_style: title
+            icon: mdi:piggy-bank-outline
+          - type: markdown
+            grid_options:
+              columns: full
+            content: >-
+              What the batteries saved on electricity compared with no batteries, at the prices of
+              the moment (buy price, and the sell price settings of Planned). Energy still in the
+              batteries counts at what it cost
+              {%- set s = states('sensor.hba_savings_accumulator') %}
+              ({{ ((s | from_json).get('basis') or 0 if s[:1] == '{' else 0) | float(0) | round(2) }} EUR now),
+              so a charging day is not a loss. Wear is not subtracted.
+          - type: statistic
+            entity: sensor.hba_savings
+            name: Today
+            stat_type: change
+            period:
+              calendar:
+                period: day
+            grid_options:
+              columns: 6
+          - type: statistic
+            entity: sensor.hba_savings
+            name: Last 7 days
+            stat_type: change
+            period:
+              rolling_window:
+                duration:
+                  days: 7
+            grid_options:
+              columns: 6
+          - type: statistic
+            entity: sensor.hba_savings
+            name: This month
+            stat_type: change
+            period:
+              calendar:
+                period: month
+            grid_options:
+              columns: 6
+          - type: statistic
+            entity: sensor.hba_savings
+            name: This year
+            stat_type: change
+            period:
+              calendar:
+                period: year
+            grid_options:
+              columns: 6
+          # Since the start: a window longer than any history = the whole statistic
+          - type: statistic
+            entity: sensor.hba_savings
+            name: Since the start
+            stat_type: change
+            period:
+              rolling_window:
+                duration:
+                  days: 3650
+            grid_options:
+              columns: full
+
+      # Compared with Self-consumption
+      - type: grid
+        cards:
+          - type: heading
+            heading: Compared with Self-consumption
+            heading_style: title
+            icon: mdi:scale-balance
+          - type: markdown
+            grid_options:
+              columns: full
+            content: >-
+              What the strategy added on top of plain Self-consumption with the same batteries:
+              charging in cheap hours, selling in expensive ones, keeping energy for later.
+              Negative = Self-consumption would have done better. Simulated, so a few % off.
+          - type: statistic
+            entity: sensor.hba_savings_vs_self_consumption
+            name: Today
+            stat_type: change
+            period:
+              calendar:
+                period: day
+            grid_options:
+              columns: 6
+          - type: statistic
+            entity: sensor.hba_savings_vs_self_consumption
+            name: Last 7 days
+            stat_type: change
+            period:
+              rolling_window:
+                duration:
+                  days: 7
+            grid_options:
+              columns: 6
+          - type: statistic
+            entity: sensor.hba_savings_vs_self_consumption
+            name: This month
+            stat_type: change
+            period:
+              calendar:
+                period: month
+            grid_options:
+              columns: 6
+          - type: statistic
+            entity: sensor.hba_savings_vs_self_consumption
+            name: This year
+            stat_type: change
+            period:
+              calendar:
+                period: year
+            grid_options:
+              columns: 6
+          # Since the start: a window longer than any history = the whole statistic
+          - type: statistic
+            entity: sensor.hba_savings_vs_self_consumption
+            name: Since the start
+            stat_type: change
+            period:
+              rolling_window:
+                duration:
+                  days: 3650
+            grid_options:
+              columns: full
+
+      # Self-consumption alone vs no batteries (the simulated battery): Saved = this + Compared with Self-consumption
+      - type: grid
+        cards:
+          - type: heading
+            heading: Self-consumption alone
+            heading_style: title
+            icon: mdi:home-battery-outline
+          - type: markdown
+            grid_options:
+              columns: full
+            content: >-
+              What plain Self-consumption with the same batteries would have saved compared with no
+              batteries (simulated). Saved = this + Compared with Self-consumption. Counts from HBA r24 on.
+          - type: statistic
+            entity: sensor.hba_savings_self_consumption
+            name: Today
+            stat_type: change
+            period:
+              calendar:
+                period: day
+            grid_options:
+              columns: 6
+          - type: statistic
+            entity: sensor.hba_savings_self_consumption
+            name: Last 7 days
+            stat_type: change
+            period:
+              rolling_window:
+                duration:
+                  days: 7
+            grid_options:
+              columns: 6
+          - type: statistic
+            entity: sensor.hba_savings_self_consumption
+            name: This month
+            stat_type: change
+            period:
+              calendar:
+                period: month
+            grid_options:
+              columns: 6
+          - type: statistic
+            entity: sensor.hba_savings_self_consumption
+            name: This year
+            stat_type: change
+            period:
+              calendar:
+                period: year
+            grid_options:
+              columns: 6
+          # Since the start: a window longer than any history = the whole statistic
+          - type: statistic
+            entity: sensor.hba_savings_self_consumption
+            name: Since the start
+            stat_type: change
+            period:
+              rolling_window:
+                duration:
+                  days: 3650
+            grid_options:
+              columns: full
+
+      # History
+      - type: grid
+        column_span: 2
+        cards:
+          - type: heading
+            heading: History
+            heading_style: title
+            icon: mdi:chart-bar
+          - type: statistics-graph
+            title: Per day
+            entities:
+              - entity: sensor.hba_savings
+                name: Saved
+              - entity: sensor.hba_savings_vs_self_consumption
+                name: vs Self-consumption
+              - entity: sensor.hba_savings_self_consumption
+                name: Self-consumption alone
+            stat_types:
+              - change
+            period: day
+            days_to_show: 30
+            chart_type: bar
+            grid_options:
+              columns: full
+          - type: statistics-graph
+            title: Per month
+            entities:
+              - entity: sensor.hba_savings
+                name: Saved
+              - entity: sensor.hba_savings_vs_self_consumption
+                name: vs Self-consumption
+              - entity: sensor.hba_savings_self_consumption
+                name: Self-consumption alone
+            stat_types:
+              - change
+            period: month
+            days_to_show: 365
+            chart_type: bar
+            grid_options:
+              columns: full
+
   # ── VIEW 6: ADVANCED SETTINGS ───────────────────────────────────────────────
   - type: sections
     max_columns: 3
@@ -3134,7 +4904,7 @@ views:
       card:
         type: markdown
         text_only: true
-        content: '### Advanced settings *(HBA v4.10.1-r27)*'
+        content: '### Advanced settings *(HBA v4.10.1-r28)*'
     sections:
       # Battery offline warning — full width, hidden when all batteries are online
       - type: grid
@@ -3146,6 +4916,7 @@ views:
           - type: markdown
             content: >
               <ha-alert alert-type="error">Battery {{ state_attr('binary_sensor.hba_any_battery_offline', 'batteries') }} offline — not answering over Modbus, HBA skips it and the other batteries take over. Check its network cable and power, or reduce the battery count in settings.</ha-alert>
+
       - type: grid
         cards:
           - type: heading
@@ -3155,6 +4926,7 @@ views:
           - type: entities
             entities:
               - entity: input_number.hba_battery_count
+                name: Batteries
           - type: tile
             entity: input_boolean.hba_control_onboarding_finished
             name: Show/Hide onboarding
@@ -3168,6 +4940,31 @@ views:
             features_position: bottom
             grid_options:
               columns: full
+          - type: heading
+            icon: mdi:link-variant
+            heading: More settings
+            heading_style: title
+          - type: heading
+            icon: mdi:bell-outline
+            heading: Notifications
+            heading_style: subtitle
+            tap_action:
+              action: navigate
+              navigation_path: /home-battery-assistant/notifications
+          - type: heading
+            icon: mdi:power-plug-off
+            heading: EV Stop Trigger
+            heading_style: subtitle
+            tap_action:
+              action: navigate
+              navigation_path: /home-battery-assistant/ev-charge
+          - type: heading
+            icon: mdi:car-electric
+            heading: Timed EV charge
+            heading_style: subtitle
+            tap_action:
+              action: navigate
+              navigation_path: /home-battery-assistant/ev-charge
 
       - type: grid
         cards:
@@ -3193,7 +4990,7 @@ views:
             type: glance
             entities:
               - entity: input_number.hba_control_prioritize_battery
-                name: 'Battery #'
+                name: Priority battery
               - entity: input_select.hba_control_priority_change_interval
             state_color: false
             columns: 3
@@ -3230,11 +5027,11 @@ views:
           - type: entities
             entities:
               - entity: input_number.hba_control_idle_time
-                name: Stop after Idle for
+                name: Stop when idle for
               - entity: input_number.hba_control_min_start_power
-                name: Min. power to start an extra battery
+                name: Start extra battery from
               - entity: input_number.hba_control_hysteresis
-                name: 'Hysteresis '
+                name: Hysteresis
                 secondary_info: none
           - type: markdown
             content: >-
@@ -3250,10 +5047,12 @@ views:
           - type: entities
             entities:
               - entity: input_number.hba_control_write_refresh_secs
-                name: Command refresh interval
+                name: Refresh interval
                 secondary_info: none
           - type: markdown
             content: >-
+              <details><summary>About the refresh interval</summary>
+
               <font color="grey"><i>Each Modbus write to a battery takes ~150 ms
               and blocks the control loop while it runs. Repeating an unchanged
               command is skipped until this interval expires, which roughly
@@ -3263,6 +5062,8 @@ views:
               **0 = send every cycle** (old behaviour); lower it to 5–10 s first
               if a battery ever drifts out of its commanded
               mode.</i></font>
+
+              </details>
             text_only: true
           - type: heading
             icon: mdi:wrench-clock
@@ -3287,36 +5088,6 @@ views:
               this off switches RS485 back on at once.</i></font>
             text_only: true
 
-      # Links to settings that live in other views — one section instead of three
-      # heading-only stubs that left loose boxes in the grid.
-      - type: grid
-        cards:
-          - type: heading
-            icon: mdi:link-variant
-            heading: More settings
-            heading_style: title
-          - type: heading
-            icon: mdi:bell-outline
-            heading: Notifications
-            heading_style: subtitle
-            tap_action:
-              action: navigate
-              navigation_path: /home-battery-assistant/notifications
-          - type: heading
-            icon: mdi:power-plug-off
-            heading: EV Stop Trigger
-            heading_style: subtitle
-            tap_action:
-              action: navigate
-              navigation_path: /home-battery-assistant/ev-charge
-          - type: heading
-            icon: mdi:car-electric
-            heading: Timed EV Charge
-            heading_style: subtitle
-            tap_action:
-              action: navigate
-              navigation_path: /home-battery-assistant/ev-charge
-
       - type: grid
         cards:
           - type: heading
@@ -3325,6 +5096,8 @@ views:
             heading_style: title
           - type: markdown
             content: >-
+              <details><summary>About Solar-aware</summary>
+
               Controls how the **Solar-aware** default strategy decides between
               *Zero import* (export solar to grid) and *Self-consumption*
               (absorb solar and cover home loads).
@@ -3345,6 +5118,8 @@ views:
               over the cheap slots. `…_forecast_remaining_today` carries no such
               attribute — fine for the Charge goal, useless here. Leave it empty
               to inherit the Charge goal's entity.
+
+              </details>
             text_only: true
             grid_options:
               columns: full
@@ -3372,11 +5147,11 @@ views:
           - type: entities
             entities:
               - entity: input_text.hba_strategy_solar_aware_forecast_entity_id
-                name: Solar-aware forecast sensor (detailedForecast) [entity_id]
+                name: Forecast sensor
               - entity: input_number.hba_strategy_solar_aware_forecast_threshold_kwh
-                name: Min. solar forecast for Zero import
+                name: Min. solar forecast
               - entity: input_number.hba_strategy_solar_aware_house_load
-                name: Avg. house load during cheap slots
+                name: Avg. house load
 
       - type: grid
         column_span: 3
@@ -3510,7 +5285,7 @@ views:
               - entity: input_number.hba_control_slow_charge_soc_threshold_1
                 name: SoC threshold
               - entity: input_number.hba_control_slow_charge_power_limit_1
-                name: Max charge power (0 = disabled)
+                name: Max power (0 = off)
 
       - type: grid
         cards:
@@ -3523,7 +5298,7 @@ views:
               - entity: input_number.hba_control_slow_charge_soc_threshold_2
                 name: SoC threshold
               - entity: input_number.hba_control_slow_charge_power_limit_2
-                name: Max charge power (0 = disabled)
+                name: Max power (0 = off)
 
       - type: grid
         column_span: 3
@@ -4572,7 +6347,6 @@ views:
       # breaker, one phase, plug-in 800 W guideline). Each battery's group is set in its own
       # block above; here the group's max power, spread policy and live limits.
       - type: grid
-        column_span: 3
         cards:
           - type: heading
             heading: Power groups
@@ -4592,48 +6366,21 @@ views:
 
               </ha-alert>
               {% endif -%}
-              A power group keeps the **combined** power of its batteries within one limit,
-              for example batteries that share a breaker, that should stay under a limit on
-              one phase, or plug-in batteries that together keep to the 800 W guideline.
-              Choose a group per battery above. HBA then writes their **max charge** and
-              **max discharge** registers so that, per direction, the group never adds up to
-              more than its max power. The limits sit in the batteries, so they also hold
-              when HA is down or a battery runs on its own. **Follow battery order**
-              (default) gives the battery HBA uses first as much as it can, so one battery runs
-              up to its max before a second starts (each running battery costs ~20–25 W) and
-              hands over once another battery is 5 % further along;
-              **Equal** splits the max power evenly (never above a battery's own max); **One at
-              a time** keeps one battery first until it is full or empty. A full battery hands its *charge*
-              share to the others, an empty one its *discharge* share. HBA lowers a battery
-              first and raises the other only once the battery reports the lower value.
+              <details><summary>About power groups</summary>
 
-              **Share BMS shortfall (experimental):** when a battery's BMS allows less than its
-              own max power (cold cells below ~5 °C: about 1.6 kW, or nearly full / empty), HBA
-              counts it at what the BMS allows and gives the rest of the group's power to the
-              other batteries. Only from 200 W less and after the BMS level held 2 minutes, so
-              the registers are not rewritten for every small change.
+              A power group keeps the **combined** power of its batteries below one limit — e.g. batteries on one breaker or one phase, or plug-in batteries that together keep to the 800 W guideline. HBA writes the batteries' **max charge / max discharge** registers so a group never exceeds its max power, also when HA is down.
+
+              **Spread:** *Follow battery order* (default) gives the battery HBA uses first as much as it can, so fewer batteries run (each running battery costs ~20–25 W); *Equal* gives each the same share; *One at a time* keeps one battery until it is full or empty. A full battery hands its charge share to the others, an empty one its discharge share.
+
+              **Share BMS shortfall (experimental):** when a battery's BMS allows less than its own max power — cold cells (below ~5 °C: about 1.6 kW), or nearly full / empty — HBA counts it at what the BMS allows and gives the rest of the group's power to the other batteries. Only from 200 W less and after the BMS level held 2 minutes, so the registers are not rewritten for every small change. The planner keeps planning with the full limits.
+
+              </details>
 
               <ha-alert alert-type="warning" title="Use at your own risk">
 
-              This is a software limit, not electrical protection. A firmware bug, a battery
-              reset, a setting changed in the Marstek app or a configuration mistake can let
-              the batteries draw more than the group's max power. **Always have an
-              electrician check your installation** before relying on it — breakers, cable
-              sizes and the phase load must be right without HBA.
+              This is a software limit, not electrical protection: a firmware bug, a battery reset, a setting changed in the Marstek app or a configuration mistake can let the batteries draw more. **Always have an electrician check your installation** — breakers, cables and phase load must be right without HBA.
 
               </ha-alert>
-          # Main fuse limit per phase — every strategy, needs per-phase P1 sensors
-          - type: entities
-            entities:
-              - entity: input_number.hba_phase_current_limit
-                name: Main fuse limit per phase (0 = off)
-          - type: markdown
-            text_only: true
-            content: >-
-              <font color="#9b9b9b">Per phase, the batteries on it charge (import) or discharge
-              (export) only as far as that phase stays below this current — e.g. 24 A for a
-              25 A main fuse. Needs `sensor.p1_meter_power_l1/l2/l3` (hba_config.yaml) and each
-              battery's phase. A software limit: the installation must be safe without it.</font>
           - type: entities
             entities:
               - type: conditional
@@ -4792,6 +6539,17 @@ views:
               - condition: state
                 entity: sensor.hba_power_limits
                 state_not: Not used
+
+      - type: grid
+        visibility:
+          - condition: state
+            entity: sensor.hba_power_limits
+            state_not: Not used
+        cards:
+          - type: heading
+            heading: Group limits now
+            heading_style: subtitle
+            icon: mdi:table
           - type: markdown
             text_only: true
             content: |-
@@ -4811,6 +6569,23 @@ views:
               - condition: state
                 entity: sensor.hba_power_limits
                 state: Active
+
+      # Main fuse limit per phase — every strategy, needs per-phase P1 sensors
+      - type: grid
+        cards:
+          - type: heading
+            heading: Main fuse limit
+            heading_style: title
+            icon: mdi:fuse-alert
+          # Main fuse limit per phase — every strategy, needs per-phase P1 sensors
+          - type: entities
+            entities:
+              - entity: input_number.hba_phase_current_limit
+                name: Main fuse per phase
+          - type: markdown
+            text_only: true
+            content: >-
+              <font color="#9b9b9b">Keeps every phase below this current in every strategy — e.g. 24 A for a 25 A main fuse (0 = off). Needs the per-phase P1 sensors and each battery's phase. Not the same as the **car-first limit** (EV Charge, now {{ states('input_number.hba_ev_phase_current_limit') | float(0) | round(0) | int }} A), which only applies while the car charges and should be lower. A software limit: the installation must be safe without it.</font>
 
       - type: grid
         cards:
@@ -4873,11 +6648,15 @@ views:
                 state_not: [unknown, unavailable]
           - type: markdown
             content: >-
+              <details><summary>About the HBA ↔ HBC handoff</summary>
+
               <font color=grey><i>Only needed when running HBA alongside HBC. The
               slug is used by the Take control / Yield to HBC buttons to start and
               stop Node-RED. The default (`a0d7b954_nodered`) is correct for most
               installations — only change it if your Node-RED addon has a different
               slug.</i></font>
+
+              </details>
             text_only: true
             visibility:
               - condition: state
@@ -4927,375 +6706,162 @@ views:
                       This will reset all HBA parameters to safe starting values.
                       Any values you have configured will be overwritten. Continue?
 
-  # ── VIEW 7: EV CHARGE ────────────────────────────────────────────────────────
+  # ── VIEW 10: LABS ────────────────────────────────────────────────────────────
+  # Experimental features, off by default. Nothing here controls the batteries.
   - type: sections
     max_columns: 3
-    title: EV Charge
-    path: ev-charge
-    icon: mdi:car-electric
-    cards: []
-    badges:
-      - type: entity
-        show_name: true
-        show_state: true
-        show_icon: true
-        entity: input_boolean.hba_battery_assist_enabled
-        name: Enabled
-        tap_action:
-          action: more-info
-      - type: entity
-        show_name: true
-        show_state: true
-        show_icon: true
-        entity: binary_sensor.hba_battery_assist_active
-        name: Active now
-        tap_action:
-          action: more-info
-    header:
-      card:
-        type: markdown
-        text_only: true
-        content: >-
-          ### EV Charge *(HBA v4.10.1-r27)*
-
-
-          **HBA-specific feature** — not part of HBC. Configures the EV stop
-          trigger and timed battery discharge to support EV charging.
-      layout: center
-      badges_position: top
-      badges_wrap: scroll
-    sections:
-      - type: grid
-        cards:
-          - type: heading
-            icon: mdi:power-plug-off
-            heading: EV Stop Trigger
-            heading_style: title
-          - type: markdown
-            content: '---'
-            grid_options:
-              columns: full
-            text_only: true
-          - type: markdown
-            content: >-
-              <font color=grey>The Stop Trigger will OVERRULE ALL active
-              strategies.
-
-              _E.g. use to disengage your home batteries when EV is
-              charging_</font>
-            text_only: true
-          - type: entities
-            entities:
-              - entity: input_text.hba_strategy_ev_sensor_entity_id
-                secondary_info: none
-          - type: markdown
-            content: >-
-              <font color=grey>Enter the `entity_id` of an `input_boolean` or
-              `on/off template_sensor` in the field above</font>
-            text_only: true
-          - type: tile
-            entity: binary_sensor.hba_ev_is_active
-            name: EV stop trigger
-            vertical: false
-            features_position: bottom
-            grid_options:
-              columns: full
-          - type: markdown
-            content: >-
-              <font color=grey>The EV stop trigger indicates the EV is charging.
-              Trigger **on** = batteries follow the strategy selected below
-              instead of the active strategy.</font>
-            text_only: true
-          - type: tile
-            entity: input_select.hba_control_strategy_during_ev_charge
-            name: Strategy during EV charge
-            color: blue
-            vertical: false
-            features_position: bottom
-            grid_options:
-              columns: full
-          - type: markdown
-            content: >-
-              <font color=grey>**Full stop** — batteries idle while the EV charges.
-              **Standby / peak shave** — idle, but still respond to import/export
-              power limits. **Charge PV** — charge the solar surplus the EV cannot
-              take (e.g. between 1-phase max and the 3-phase switch threshold);
-              discharge stays disabled, so the batteries never compete with the
-              charger. **Charge alongside EV** — the normal strategy keeps
-              running (it decides whether the batteries charge, e.g. a cheap hour)
-              but never discharges into the car; below the battery-priority energy
-              the batteries charge at full power and the charger's load balancing
-              slows the car, above it the batteries only use what is left under
-              the phase limit.</font>
-            text_only: true
-          - type: entities
-            entities:
-              - entity: input_number.hba_ev_battery_priority_energy
-                name: Batteries first below
-              - entity: input_number.hba_ev_phase_current_limit
-                name: Phase limit (car first)
-              - entity: input_number.hba_ev_max_current
-                name: Car max current per phase
-              - entity: binary_sensor.hba_ev_charge_alongside
-                name: Charging alongside now
-                secondary_info: none
-              - type: attribute
-                entity: binary_sensor.hba_ev_charge_alongside
-                attribute: mode
-                name: Priority now
-              - entity: binary_sensor.hba_batteries_before_ev
-                name: Batteries before EV now (for EV solar charging)
-                secondary_info: none
-            visibility:
-              - condition: state
-                entity: input_select.hba_control_strategy_during_ev_charge
-                state: "Charge alongside EV"
-          - type: markdown
-            content: >-
-              <font color=grey>**Batteries first below**: usable energy (kWh above
-              the discharge cutoffs) the batteries may claim before the car, e.g.
-              what the house needs at night; 0 = the car always first.
-              **Phase limit**: per phase, set just below where your charger's load
-              balancing starts slowing the car (a Peblar at ~22.5 A). Set each
-              battery's **phase** in Advanced settings — as your P1 meter numbers
-              the phases, which may differ from the labels in the meter cupboard.
-              **Check it:** let one battery charge or discharge at a steady power
-              with the others idle; only that phase's `sensor.p1_meter_power_lX`
-              should move by about that amount. **Car max current**: with the
-              charger's power defined (`sensor.ev_charger_power` or per phase, see
-              hba_config.yaml) HBA keeps that room free for the car, so after the
-              charger's load balancing throttled it, it goes straight back to full
-              speed. Requires an EV charger with its own load balancing measuring the
-              whole connection.</font>
-            text_only: true
-            visibility:
-              - condition: state
-                entity: input_select.hba_control_strategy_during_ev_charge
-                state: "Charge alongside EV"
-          - type: markdown
-            content: >-
-              <ha-alert alert-type="warning">Per-phase limits (main fuse limit, Charge alongside EV) are missing per-phase grid power: {{ state_attr('sensor.hba_phase_room', 'missing_sensors') }}. Define them in packages/hba/hba_config.yaml (like sensor.p1_meter_power, positive = import — see hba_config.yaml.example). Until then the batteries do not charge or discharge on those phases while such a limit applies.</ha-alert>
-            grid_options:
-              columns: full
-            visibility:
-              - condition: state
-                entity: binary_sensor.hba_phase_sensors_missing
-                state: "on"
-          - type: entities
-            entities:
-              - entity: input_text.hba_strategy_ev_saturated_entity_id
-                name: EV charger saturated entity
-                secondary_info: none
-            visibility:
-              - condition: state
-                entity: input_select.hba_control_strategy_during_ev_charge
-                state: "Charge PV"
-          - type: markdown
-            content: >-
-              <font color=grey>**Saturated entity**: a binary_sensor from the
-              EV side that is on when the charger cannot take more power
-              (pinned at its current limit or derated by load balancing). When
-              set, Charge PV only runs while the charger is saturated, so the
-              batteries never compete with the charger's own regulation.
-              Example: `binary_sensor.ev_charger_saturated`. Leave empty to
-              run Charge PV whenever the EV charges.</font>
-            text_only: true
-            visibility:
-              - condition: state
-                entity: input_select.hba_control_strategy_during_ev_charge
-                state: "Charge PV"
-
-      - type: grid
-        cards:
-          - type: heading
-            icon: mdi:car-electric
-            heading: Timed EV Charge
-            heading_style: title
-          - type: markdown
-            content: '---'
-            grid_options:
-              columns: full
-            text_only: true
-          - type: markdown
-            content: >-
-              <font color=grey><i>Discharges batteries during a configured time
-              window to direct that capacity to an EV charger — useful when you
-              have excess battery reserves and want to maximize EV charge before
-              the car is needed. Stops automatically when SoC drops below the
-              configured minimum.</i>
-
-
-              <b>To start/stop EV charging:</b> create an automation triggered
-              by <code>binary_sensor.hba_battery_assist_active</code> turning
-              <b>on</b> (start charging) and <b>off</b> (stop charging).</font>
-            text_only: true
-          - type: tile
-            entity: input_boolean.hba_battery_assist_enabled
-            name: Timed EV Charge enabled
-            color: blue
-            vertical: false
-            hide_state: true
-            features_position: bottom
-            grid_options:
-              columns: full
-          - type: tile
-            entity: binary_sensor.hba_battery_assist_active
-            name: Timed EV Charge active (now)
-            vertical: false
-            features_position: bottom
-            grid_options:
-              columns: full
-          - type: entities
-            entities:
-              - entity: input_datetime.hba_battery_assist_start_time
-                name: Start time
-              - entity: input_datetime.hba_battery_assist_end_time
-                name: End time
-              - entity: input_number.hba_battery_assist_min_soc
-                name: Minimum SoC (stop threshold)
-              - entity: sensor.hba_average_battery_soc
-                name: Current average SoC
-                secondary_info: none
-              - entity: sensor.hba_battery_assist_reserved_energy
-                name: Energy reserved for home (above hardware cutoff)
-                secondary_info: none
-              - entity: input_number.hba_battery_assist_max_discharge_power
-                name: Max discharge power (0 = battery maximum)
-                secondary_info: none
-              - entity: input_text.hba_battery_assist_car_connected_entity
-                name: Car connected entity (optional)
-                secondary_info: none
-              - type: divider
-              - entity: script.hba_apply_battery_assist_defaults
-                name: Apply section defaults
-                icon: mdi:cog-refresh
-                secondary_info: last-triggered
-                tap_action:
-                  action: perform-action
-                  perform_action: script.turn_on
-                  target:
-                    entity_id: script.hba_apply_battery_assist_defaults
-                  confirmation:
-                    text: >-
-                      Reset Timed EV Charge settings to defaults? Your other HBA
-                      settings will not be affected.
-          - type: tile
-            entity: binary_sensor.hba_grid_exporting_sustained
-            name: Grid exporting sustained (overflow guard)
-            vertical: false
-            features_position: bottom
-            grid_options:
-              columns: full
-          - type: markdown
-            content: >-
-              <font color=grey>When <b>Grid exporting sustained</b> turns on
-              (grid export >1 kW for 2+ min with batteries discharging), the
-              timed EV charge temporarily switches to self-consumption to avoid
-              unnecessary grid feed-in.</font>
-            text_only: true
-
-  # ── VIEW 8: NOTIFICATIONS ────────────────────────────────────────────────────
-  - type: sections
-    max_columns: 3
-    title: Notifications
-    path: notifications
-    icon: mdi:bell-outline
+    title: Labs
+    path: labs
+    icon: mdi:flask-outline
     cards: []
     header:
       card:
         type: markdown
         text_only: true
         content: >-
-          ### Notifications *(HBA v4.10.1-r27)*
+          ### Labs *(HBA v4.10.1-r28)*
 
 
-          **HBA-specific feature** — not part of HBC. Configure where HBA
-          sends notifications (unexpected grid export, HBC conflicts, etc.).
+          Experimental features, off by default. They only collect data or show
+          advice — nothing here controls the batteries or changes the plan.
       layout: center
     sections:
       - type: grid
         cards:
           - type: heading
-            heading: Notifications
+            heading: Presence per floor
             heading_style: title
-            icon: mdi:bell-outline
+            icon: mdi:home-floor-1
           - type: markdown
-            content: '---'
+            text_only: true
             grid_options:
               columns: full
-            text_only: true
-          - type: markdown
             content: >-
-              <ha-alert alert-type="warning"><strong>Notify action
-              invalid</strong><br>The value in
-              <code>input_text.hba_notify_entity_id</code> is not a valid legacy
-              notify service. Use <code>notify.mobile_app_*</code> — not a
-              modern notify entity. HBA notifications fall back to persistent
-              notifications until you correct it.<br><br>Current value:
-              <code>{{ states('input_text.hba_notify_entity_id') }}</code><br>
-              Available: <code>{{
-              state_attr('binary_sensor.hba_notify_target_invalid',
-              'available_notify_services') | join(', ') or '(none found)'
-              }}</code></ha-alert>
+              Records how much of every hour each floor is occupied, as long-term
+              statistics, to predict heating (one AC per floor) and house use later.
+              Floors are the HA floors (Settings → Areas, labels & zones); up to 4.
+              The history is kept per slot (Floor 1-4), so fill in the floor names
+              to keep the order fixed when you add a floor later.
+
+
+              **Sources:** room trackers whose state is an area name (e.g. Bermuda
+              `sensor.<phone>_area`), or binary sensors (on = someone in that
+              sensor's area). **Motion sensors:** also count every motion /
+              occupancy / presence sensor in an area on the floor.
+
+
+              **Timing** (0 = default): a room tracker counts on a floor after
+              *Tracker wait* (2 min); a floor stays occupied *Hold* (10 min) after
+              the last source left; with an *Arrival delay* a floor only counts as
+              occupied once someone is still there that long after arriving, so a
+              short visit (coffee, the dogs' leash) does not count. Changing these
+              changes what the history means from then on.
+          - type: markdown
             text_only: true
             grid_options:
               columns: full
-            visibility:
-              - condition: state
-                entity: binary_sensor.hba_notify_target_invalid
-                state: "on"
+            content: >-
+              {%- set nf = state_attr('sensor.hba_presence_floors_resolved', 'not_found') or [] -%}
+              {%- set src = states('input_text.hba_presence_sources') -%}
+              {%- set ns = namespace(bad=[]) -%}
+              {%- for e in (src if src not in ['unknown', 'unavailable'] else '').split(',') | map('trim') | reject('eq', '') -%}
+                {%- if states(e) == 'unknown' and states[e] is none -%}
+                  {%- set ns.bad = ns.bad + [e] -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {%- if is_state('input_boolean.hba_presence', 'on') and (nf or floors() | length == 0) -%}
+              <ha-alert alert-type="warning"><strong>{{ 'Floor not found' if nf else 'No floors' }}</strong><br>
+              {{ (nf | join(', ') ~ ' — ') if nf }}known floors: {{ floors() | map('floor_name') | join(', ') or '(none — add floors in HA first)' }}</ha-alert>
+              {%- endif -%}
+              {%- if is_state('input_boolean.hba_presence', 'on') and ns.bad -%}
+              <ha-alert alert-type="warning"><strong>Source not found</strong><br>
+              {{ ns.bad | join(', ') }} — check the spelling in Sources.</ha-alert>
+              {%- endif -%}
           - type: tile
-            entity: input_boolean.hba_notifications_enabled
-            name: Notifications enabled
+            entity: input_boolean.hba_presence
+            name: Collect presence per floor
             color: blue
             vertical: false
             hide_state: true
-            features_position: bottom
             grid_options:
               columns: full
           - type: entities
             entities:
-              - entity: input_text.hba_notify_entity_id
-                secondary_info: none
-                name: Notify action
-              - entity: binary_sensor.hba_notify_target_invalid
-                name: Validation
-                icon: mdi:check-decagram
-              - type: divider
-              - type: button
-                name: Send test notification
-                icon: mdi:bell-ring-outline
-                action_name: Send
-                tap_action:
-                  action: perform-action
-                  perform_action: script.turn_on
-                  target:
-                    entity_id: script.hba_notify_test
-          - type: markdown
-            content: >-
-              <font color=grey>Enter a legacy <code>notify.mobile_app_*</code>
-              service name. Leave empty to use persistent notifications (HA
-              notification bell). Do not enter a modern notify entity — use the
-              <code>mobile_app_</code> service name instead.<br>Available:
-              <code>{{
-              state_attr('binary_sensor.hba_notify_target_invalid',
-              'available_notify_services') | join(', ') or 'none found'
-              }}</code></font>
-            text_only: true
+              - entity: input_text.hba_presence_floors
+                name: Floors (empty = all, in order)
+              - entity: input_text.hba_presence_sources
+                name: Sources
+              - entity: input_boolean.hba_presence_motion
+                name: Also use motion sensors
+              - entity: input_number.hba_presence_arrival_delay
+                name: Arrival delay (0 = none)
+              - entity: input_number.hba_presence_tracker_wait
+                name: Tracker wait (0 = 2 min)
+              - entity: input_number.hba_presence_hold
+                name: Hold (0 = 10 min)
+      - type: grid
+        cards:
           - type: heading
-            heading: Notification automations
-            heading_style: subtitle
-            icon: mdi:robot-outline
+            heading: Now
+            heading_style: title
+            icon: mdi:account-multiple
+          - type: markdown
+            text_only: true
             grid_options:
               columns: full
-          - type: custom:auto-entities
-            card:
-              type: entities
-              show_header_toggle: false
-            filter:
-              include:
-                - entity_id: "automation.hba_*notif*"
-            sort:
-              method: friendly_name
+            content: >-
+              {%- if is_state('input_boolean.hba_presence', 'off') -%}
+              Off — switch on *Collect presence per floor* to start.
+              {%- else -%}
+              | Floor | Now | Sources |
+
+              |---|---|---|
+
+              | Home | {{ 'someone home' if is_state('sensor.hba_presence_home_occupancy', '100') else 'nobody home' }} | {{ states('zone.home') }} in zone home |
+
+              {% for n in range(1, 5) -%}
+              {%- set b = 'binary_sensor.hba_presence_floor_' ~ n ~ '_occupied' -%}
+              {%- if states(b) not in ['unavailable'] -%}
+              {%- set ns = namespace(by=[]) -%}
+              {%- for e in state_attr(b, 'by') or [] -%}
+                {%- set ns.by = ns.by + [state_attr(e, 'friendly_name') or e] -%}
+              {%- endfor -%}
+              {%- set seen = state_attr(b, 'empty_since') -%}
+              | {{ state_attr(b, 'floor') }} | {{ {'on': 'occupied', 'off': 'empty'}.get(states(b), 'starting') }} | {{ ns.by | join(', ') if ns.by else ('last ' ~ as_timestamp(seen) | timestamp_custom('%H:%M') if as_timestamp(seen, none) else '—') }} |
+
+              {% endif -%}
+              {%- endfor -%}
+              {%- endif -%}
+      - type: grid
+        cards:
+          - type: heading
+            heading: Collected
+            heading_style: title
+            icon: mdi:chart-bar
+          - type: statistics-graph
+            title: Share of each hour occupied
+            chart_type: line
+            period: hour
+            days_to_show: 7
+            min_y_axis: 0
+            max_y_axis: 100
+            fit_y_data: false
+            stat_types:
+              - mean
+            entities:
+              - entity: sensor.hba_presence_home_occupancy
+                name: Home
+              - entity: sensor.hba_presence_floor_1_occupancy
+                name: Floor 1
+              - entity: sensor.hba_presence_floor_2_occupancy
+                name: Floor 2
+              - entity: sensor.hba_presence_floor_3_occupancy
+                name: Floor 3
+              - entity: sensor.hba_presence_floor_4_occupancy
+                name: Floor 4
             grid_options:
               columns: full
+            visibility:
+              - condition: state
+                entity: input_boolean.hba_presence
+                state: "on"

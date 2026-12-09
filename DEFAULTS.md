@@ -1,4 +1,4 @@
-# HBA Factory Defaults — v4.10.1-r27
+# HBA Factory Defaults — v4.10.1-r28
 
 All values set by `script.hba_apply_defaults`. Run once after fresh install via
 Developer Tools → Services → `script.turn_on` → `script.hba_apply_defaults`.
@@ -286,6 +286,7 @@ Every minimum is also the default, so a new install plans sensibly before *Apply
 | `input_number.hba_strategy_planned_car_battery_end` | 1 h (battery to car ends before the departure) |
 | `input_datetime.hba_strategy_planned_car_latest_plugin` | 18:00 (unset counts as 18:00) |
 | `input_text.hba_strategy_planned_sell_price_entity_id` | empty = sell at the buy price (net metering) |
+| `input_text.hba_strategy_planned_battery_room_temp_entity_id` | empty = off (experimental: predicted cell temperature) |
 | `input_boolean.hba_strategy_planned_skip_charge` / `_skip_sell` / `_skip_zero_import` | `off` (all strategies allowed) |
 | `input_boolean.hba_strategy_planned_car_solar_export` | `off` (the car only gets sun the plan would export when selling pays less than a kWh in the car is worth) |
 | `input_boolean.hba_strategy_planned_debug` | `off` (on = a recorded copy of each plan in `sensor.hba_planned_strategy_debug`) |
@@ -302,10 +303,13 @@ average house load is only used while `sensor.hba_house_load_profile` has no pro
 
 | Helper | Default |
 |---|---|
-| `input_boolean.hba_labs_presence` | `off` (nothing is collected) |
-| `input_boolean.hba_labs_presence_motion` | `off` (on = every motion / occupancy / presence sensor on a floor counts too) |
-| `input_text.hba_labs_presence_floors` | empty = the first 4 HA floors |
-| `input_text.hba_labs_presence_sources` | empty (room trackers and binary sensors, comma-separated) |
+| `input_boolean.hba_presence` | `off` (nothing is collected) |
+| `input_boolean.hba_presence_motion` | `off` (on = every motion / occupancy / presence sensor on a floor counts too) |
+| `input_text.hba_presence_floors` | empty = the first 4 HA floors |
+| `input_text.hba_presence_sources` | empty (room trackers and binary sensors, comma-separated) |
+| `input_number.hba_presence_arrival_delay` | `0` min (a floor counts as occupied at once) |
+| `input_number.hba_presence_tracker_wait` | `0` = 2 min (a room tracker counts on a floor after 2 min there) |
+| `input_number.hba_presence_hold` | `0` = 10 min (a floor stays occupied 10 min after the last source left) |
 
 ## Per-Battery SoC Cutoffs (all 6 slots)
 

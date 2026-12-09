@@ -165,6 +165,10 @@ scale automatically. HBC does not support sub-hourly resolution.
 
 ## Dashboard differences
 
+HBA ships two dashboards (2026-12-09): `lovelace/battery_assistant.yaml`, the HBA dashboard with all HBA
+views, and the optional `lovelace/battery_assistant_hbc.yaml`, close to HBC's layout for users switching over
+(no Planned, Car / EV planning, Savings, decision log or Labs). The sections below compare with HBC.
+
 ### Insights view
 
 HBC's Insights view shows a live Node-RED flow trace via `sensor.home_battery_control_trace`
@@ -174,7 +178,7 @@ HBA replaces this with a custom HA-native view that is substantially more detail
 HBC's. The cards on it:
 
 - **Flows used** — indented tree rendered from `input_text.hba_strategy_active_flow`
-  (e.g. `Control loop → Dynamic → Charge PV → Self-consumption (charge only)`)
+  (e.g. `Control loop → Dynamic → Charge PV`)
 - **Controller state** — grid power vs setpoint, current error, deadband indicator,
   P1 sensor age, peak-shaving clamp status per side (🟢/🔴), EV-stop entity state,
   and the current PID phase from `input_text.hba_control_cycle_state` (Deadband,

@@ -11,6 +11,198 @@ This document covers HBA-specific changes only.
 
 ---
 
+## v4.10.1-r28 — December 2026 — Major
+
+**Major release:** the dashboards change places and a few things need a step from you. Read *Upgrading* first.
+
+### Upgrading from r27 — read this first
+
+- **Dashboards swapped.** `lovelace/battery_assistant.yaml` (`/home-battery-assistant/`) is now the full HBA
+  dashboard (the former preview: Planned, Car, Savings, decision log, Labs). The former main dashboard, close to
+  HBC's layout, is the optional `lovelace/battery_assistant_hbc.yaml`; register it as `hba-hbc` if you want to keep
+  it (README *HBC-based dashboard*). The installer no longer updates `lovelace/battery_assistant_preview.yaml`:
+  remove that file and its `hba-preview:` entry in `configuration.yaml`, then restart HA. See *Changed*.
+- **Battery files: replace them** (recommended on HA 2026.12): it stops the "Received invalid sensor state:
+  unknown" errors. The installer puts the new ones next to yours as `.new`. See *Fixed*.
+- **Flow label texts changed** (table under *Changed*). Only if your own automations or cards compare with them.
+- **HBC coexistence file:** the installer now decides by itself whether it is needed and offers to remove it when
+  HBC is gone. Afterwards delete the `hba_hbc_*` entities HA shows as "not provided". See *Changed*.
+- **Removed:** `input_number.hba_control_debug` (unused); delete it if HA lists it as not provided.
+
+#### Labs presence renamed (only if you use it)
+
+
+- **Labs presence has new entity IDs without "labs"**, so they can stay the same if the feature ever leaves Labs:
+  `hba_labs_presence*` → `hba_presence*`, `hba_labs_floor_N_*` → `hba_presence_floor_N_*`,
+  `hba_labs_home_occupancy` → `hba_presence_home_occupancy`. The file is now `hba_presence.yaml`; the installer removes
+  `hba_labs_presence.yaml`. Nothing to do if you never switched Labs presence on.
+- **Keep your presence history:** before updating, rename the five occupancy sensors in Settings → Entities
+  (`sensor.hba_labs_floor_1_occupancy` → `sensor.hba_presence_floor_1_occupancy`, floors 2-4 and `home` the same).
+  After the update, delete the old `hba_labs_*` entities (no longer provided), then rename the new occupancy sensors
+  that got `_2` to the name without `_2`: they continue the history. Without these steps the history starts again.
+- **Set the presence settings again** (on/off, motion, floors, sources): they are new helpers.
+
+### Fixed
+
+- **Decision log: "no change" no longer hides a car change in later hours.** Only the running and next hour
+  are compared, so a re-plan that added car charging for the night was logged as "no change". The line now
+  ends with "now and next hour unchanged", and when the plan's car energy moves by 0.5 kWh or more it adds
+  e.g. "car 0.0 → 11.3 kWh".
+- **Insights → Limits now names the BMS when the BMS share set a battery's limit.** With *Share BMS shortfall in
+  power groups* on, a battery the BMS slows down (cold cells, near full) was sometimes shown as limited by its
+  power group, although the group was far below its max: the limit the group wrote is the BMS power, and the
+  battery voltage moving a few watts decided which name the row got. It now says BMS; Power group only when the
+  group's own split is lower.
+
+- **No more "Received invalid sensor state: unknown" errors on HA 2026.12.** The battery files' cell voltage delta,
+  lifetime / monthly round-trip efficiency and remaining capacity sensors wrote the text "unknown" when there was
+  nothing to calculate (at a start, or a battery that never charged); HA 2026.12 logs an ERROR for that on a sensor
+  with a unit. They now report no value, which shows as unknown as before. Replace your battery files to get it.
+
+- **README: which solar forecast integrations work.** The charge goal works with any kWh forecast sensors; Planned
+  and Solar-aware need Solcast (its half-hourly `detailedForecast`). The README said any integration works.
+- **Planned view: the car's Departure (hour) no longer changes by a scroll on a phone.** It shows the hour; tap it
+  to change it in a dialog (a scroll over the slider had set the departure to 00:00).
+- **No false "battery not responding" right after a power-group leader change.** When a group hands the lead
+  to another battery, the old leader's max discharge (or charge) power drops to its follower share, e.g.
+  2500 → 1100 W, and the battery gives that while its command may still be higher for a minute or two. The
+  check now also takes the battery's own max power register as what it can do, the same way it already took
+  the BMS limit (prod 26-11: M1 alerted at 19:02 and cleared 26 s later).
+- **Planned: no small top-up Charge hours after a full charge.** After a full charge a battery often reads
+  98.9-99 % instead of 100 %, so the plan saw ~0.1 kWh of room and planned a tiny Charge (e.g. at 13:00
+  before a Sell; also rows like "Charge 8.9 → 8.9 kWh"). A battery HBA already counts as full (within 1 % of
+  its charge cutoff, or its BMS at 0 A) now counts as at its cutoff in the plan, in Planned's Charge / Sell
+  targets and in the solar-for-the-car target.
+- **Car question at every plug-in.** With *Ask before Normal* on, a plug-in asked about Normal only between
+  the reminder time (default 20:00) and 22:00. Before it, the question waited for the reminder; after 22:00
+  it waited for the next day's, and with no answer the car charged Normal that night. It now asks right after
+  every real plug-in, whatever the time; the reminder still asks when no question went out that day.
+
+### Added
+
+- **Labs presence: three timing settings** (0 = today's behaviour). *Arrival delay*: a floor counts as
+  occupied only once someone is still seen there that many minutes after arriving, from any source on the
+  floor (hallway motion, then the kitchen), so a short visit such as fetching a coffee or the dogs' leash does
+  not count; meant for heating per floor. *Tracker wait* (default 2 min): how long a room tracker must stay
+  on a floor before it counts. *Hold* (default 10 min): how long a floor stays occupied after the last source
+  left (motion-only installs may want longer, mmWave shorter). New attributes `arrived` and `confirmed` on
+  `binary_sensor.hba_presence_floor_N_occupied`. Changing a setting changes what the occupancy history means
+  from then on.
+
+### Changed
+- **The preview dashboard is now the HBA dashboard** (user 2026-12-09). `lovelace/battery_assistant.yaml`
+  (`/home-battery-assistant/`) now has everything the preview had: Planned, Car / EV planning, Savings, the
+  decision log, Labs. The former main dashboard, close to HBC's layout, is kept as the optional
+  `lovelace/battery_assistant_hbc.yaml` (register it as `hba-hbc`, see README "HBC-based dashboard"); a banner
+  on it says which HBA features it lacks. The installer no longer downloads
+  `lovelace/battery_assistant_preview.yaml` and reminds you to remove an old copy and its `hba-preview:` entry.
+  The suggested sidebar icons follow the dashboards: `mdi:home-battery` (was the preview's) for the HBA
+  dashboard, `mdi:battery-charging` for the HBC-based one; change the `icon:` in your `configuration.yaml` if you like.
+
+- **The installer decides about the HBC coexistence file by itself.** It installs or updates
+  `hba_hbc_coexistence.yaml` without asking when Home Battery Control is found where HBC's guide puts it:
+  `packages/house_battery_control.yaml` / `house_battery_control_config.yaml`, or HBC entities in the Node-RED
+  add-on's `flows.json`. Not found: it asks; answering no writes `packages/hba/.no_hbc`, so it does not ask again
+  (delete that file to be asked). An installed coexistence file without HBC: it asks whether to remove it and moves
+  it to `hba_hbc_coexistence.yaml.removed`. Before, an installed coexistence file was always updated, also long after
+  HBC was removed. After a removal, delete the `hba_hbc_*`, `hba_take_control`, `hba_yield_to_hbc` and conflict guard
+  entities that show as "not provided".
+- **`script.hba_apply_defaults` no longer sets the HBC Node-RED add-on slug.** It named an entity of the optional
+  coexistence file, which Spook reports as an unknown entity on installs without that file. The handoff scripts
+  now use the standard slug `a0d7b954_nodered` while `input_text.hba_hbc_nodered_addon_slug` is empty; a slug
+  you entered yourself is kept.
+- **Planned: the battery covers the house at break-even.** In the choice between Full stop and Zero import /
+  Self-consumption, the wear cost no longer counts on what the battery gives the house, so the battery covers the
+  house as soon as a stored kWh saves more than it is worth later. Zero import also covers what the house uses
+  above the forecast. The plan's cost still includes the wear. Example (prod, wear 0.01): an evening at 0.50 buy
+  with a night refill at 0.39 was Full stop, now Zero import. Measured: the batteries are as efficient at evening
+  house loads (91-92 %) as at Sell power (92 %).
+
+- **Planned charges from the grid as early as it pays.** Each hour of waiting now counts as 0.15 ct per kWh, so a later
+  hour has to be really cheaper (3 hours: 0.45 ct) to get the charge. Before, hours that cost the same got the charge in
+  any order, and a night could stop after 20 minutes while the last kWh were left for the hours where cold cells near
+  full charge slowly. Charging early leaves time to catch up and warms the cells sooner. The waiting
+  cost only steers the choice: the plan's cost and the savings stay at the real prices.
+- **Planned view: "↳ Full stop from ~HH:MM" after a Charge counts with the power the BMS allows** (cold cells above
+  ~70 % SoC: 15 A / 10 A), so a Charge that needs the whole hour no longer shows an early stop.
+- **Planned car hours on Auto: no more switching between Car first and Balance.** Balance is used from
+  5 cents cheaper (was 2), and once chosen it stays until Car first is 5 cents cheaper. On a night with flat
+  prices the two are a few cents apart, and Auto switched between them at almost every new plan, also while
+  the car was charging (its rate jumping between full power and Balance's low rate).
+- **Car comparison table (Cars view): compensation and net.** For a car whose home charging is compensated
+  (EV project), the table under *Car hours next to the batteries* now has two more rows: *Compensated* (car kWh
+  × the car's max price) and *Net for you* = car cost − compensated + what the car costs the batteries compared
+  with No car (− = you gain). It shows whether charging the car at home pays, or a free charger elsewhere is
+  better. Shown when the No car column is worked out (Insights mode or priority Auto).
+- **Planned: a full battery in a sunny hour is Charge PV, not Full stop.** When nothing goes in or out, the
+  plan names the hour Charge PV if the sun is up and storing it is worth more than exporting it; that now
+  includes a full battery. If a load takes a little out, Charge PV refills it from the sun, where Full stop
+  exported the sun. Full stop stays when exporting the sun is worth more, and at night.
+- **Clearer flow labels** (Overview *Flow* / *Executing*, the history of `sensor.hba_active_strategy`,
+  Insights *Flows used*). One arrow style (" → "), the last part is always the name of what runs, and a reason
+  sits in brackets on the step that decided it:
+
+  | Before | Now |
+  |---|---|
+  | Charge PV → Self-consumption (charge only) | Charge PV |
+  | Charge PV → Full stop | Charge PV (full) → Full stop |
+  | Charge → Self-consumption (sun refills battery) | Charge (sun refills) → Self-consumption |
+  | Zero import → Full stop (SoC at minimum) | Zero import (empty) → Full stop |
+  | Standby / peak shave → Self-consumption (import) / (export) | Standby / peak shave (import limit) / (export limit) → Peak shaving |
+  | EV stop trigger | EV charging → Full stop |
+  | EV stop trigger — Peak shave active | EV charging → Standby / peak shave |
+  | During EV charge → Charge PV → … | EV charging → Charge PV |
+  | Planned → Car — Grid overflow → Self-consumption | Planned → Car (grid overflow) → Self-consumption |
+  | Timed EV charge — Grid overflow → Self-consumption | Timed EV charge (grid overflow) → Self-consumption |
+  | Planned → Car from the batteries → Discharge to EV | Planned → Car → Discharge to EV |
+
+  Only the text changes, not what the batteries do. If you have your own automations or cards that compare
+  with one of the old texts, update them.
+- **Planned: follows the battery's BMS tables.** The Venus E 3.0 BMS sets its charge and discharge current
+  from two tables (temperature of the warmest cell × SoC), now read from its firmware (BMS 115). The plan
+  used "30 A below 12 °C (coldest cell)" at any SoC. Now every energy level gets what the BMS allows there:
+  e.g. at 10-15 °C 70 A up to 70 % SoC and 30 A above (one morning a battery dropped to 30 A at 72 % and
+  12.6 °C, which the plan did not expect), 10 A below 5 °C, 5 A below 0 °C, 40 A discharging below 20 % SoC
+  when under 10 °C. A charge that crosses 70 % or 90 % SoC is planned slower from there. With *Share BMS
+  shortfall* on, the other batteries of a power group are counted at the power they then get.
+- **Planned, experimental: predicted cell temperature for batteries in a cold room** (off by default). New
+  setting *Battery room temperature sensor* (Planned view, Cold batteries;
+  `input_text.hba_strategy_planned_battery_room_temp_entity_id`). The BMS lets much less in when the cells
+  are cold (Venus E 3.0: 10 A at 0-5 °C, 5 A below 0 °C), and charging warms them (about 3.8 °C per kWh per
+  battery). Until now the plan kept the temperature of now for every later hour, so on a freezing night it
+  spread the charge over too many hours or gave up part of it. With the sensor set, the plan predicts each
+  battery's warmest cell per hour and per stored energy (cooling toward the room, warming by what it charged
+  since the lowest point of the plan) and gives every hour the BMS limit it expects there. The Planned view
+  shows the room temperature and the warmest cell expected per hour; Insights → *Cold batteries per hour*
+  shows per hour the warmest cell, the max charge power and what a Charge before the cheapest Charge hour costs
+  extra (for the hour, and per kWh). When a Charge hour starts with cold cells and a cheaper Charge hour with
+  more charge power follows within 6 hours, the decision log line says so, e.g. "Runs Planned → Charge. Cold
+  cells: warmest 3.0 °C, max 1.6 kW; the plan expects 4.7 kW at 05:00. Costs +€0.03 (€0.017/kWh) vs charging
+  at 05:00." After an HA start the plan is made again once the room temperature sensor has a value (a
+  Zigbee sensor comes back about a minute later; re-plan reason "room temperature back"). Batteries indoors:
+  leave it empty (nothing extra is calculated).
+- **Planned calculates about twice as fast, same plan.** HA waits while the plan is made (prod: 1.1-1.4 s,
+  more with the car or the cell prediction). The best partial Charge / Sell target is now found in one step
+  instead of trying each level, and hours without sun skip options that cost exactly the same. Dev: 0.35 ->
+  0.2 s per plan; seven test situations (with and without car, battery to car, cold cells) gave the same
+  plans to the last digit.
+- **BMS limit log names the warmest cell.** The *HBA BMS* Logbook line said "Coldest cell"; the BMS picks
+  its limit by the warmest cell, so the line now shows that one ("… Warmest cell 5.2 °C, SoC 25 %.").
+- **Power groups, BMS share: up to ~200 W more for the other batteries.** A battery held back by its BMS
+  counted as its BMS power + 100 W, rounded up to the next 100 W; it now counts as its BMS power (current
+  limit × battery voltage). Example (prod, 30 A at 53.4 V = 1602 W): it counted 1800 W, so the other battery
+  in a 3600 W group got 1800 W; now it gets 1998 W. Measured on prod: a battery never charges above its BMS
+  power, and its own limit is that value too, so the group still never goes over its max power.
+
+### Removed
+
+- **`input_number.hba_control_debug` ("Debug value").** Taken over from HBC, but nothing in HBA (or HBC's own
+  flows) ever wrote or read it. HA may list the old entity as no longer provided; remove it there if you like.
+  PID tuning uses Insights mode and the PID values (error signal, PID output, P / I / D terms).
+
+
+---
+
 ## v4.10.1-r27 — November 2026
 
 ### Upgrading from r26 — read this first

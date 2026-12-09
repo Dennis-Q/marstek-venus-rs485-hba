@@ -219,7 +219,7 @@ CORE_FILES=(
     packages/hba/hba_strategy_self_consumption.yaml
     packages/hba/hba_strategy_timed.yaml
     packages/hba/hba_notifications.yaml
-    packages/hba/hba_labs_presence.yaml
+    packages/hba/hba_presence.yaml
     packages/hba/hba_savings.yaml
     lovelace/battery_assistant.yaml
 )
@@ -229,27 +229,71 @@ for f in "${CORE_FILES[@]}"; do
     ok "$f"
 done
 
-# Preview of the new HBA dashboard (optional — only shown once registered in configuration.yaml,
-# see README "Preview dashboard"). Downloaded on every install so it stays in step.
-download "lovelace/battery_assistant_preview.yaml" "${CONFIG_DIR}/lovelace/battery_assistant_preview.yaml"
-ok "lovelace/battery_assistant_preview.yaml  (preview dashboard, optional)"
+# HBC-based dashboard (optional — only shown once registered in configuration.yaml, see README
+# "HBC-based dashboard"): the HBA dashboard until 2026-12-09, kept for users switching from HBC.
+download "lovelace/battery_assistant_hbc.yaml" "${CONFIG_DIR}/lovelace/battery_assistant_hbc.yaml"
+ok "lovelace/battery_assistant_hbc.yaml  (HBC-based dashboard, optional)"
 
 echo ""
 
 # ── HBC coexistence file ──────────────────────────────────────────────────────
-# Overwrite if already present (must stay in sync with core files on update).
-# Ask on fresh install — only needed if HBC / Node-RED is or was installed.
+# Only needed while Home Battery Control (HBC) is or was installed (user 2026-12-08: a
+# production install kept getting it after HBC was removed, with its leftover warnings).
+# HBC found in the places its install guide uses -> install / update without asking:
+#   - packages/house_battery_control.yaml or packages/house_battery_control_config.yaml
+#     (HBC docs/01-getting-started.md: both go in packages/);
+#   - HBC's Node-RED flows: house_battery_control entities in the Node-RED add-on's
+#     flows.json (/addon_configs/a0d7b954_nodered/ now, /config/node-red/ on older add-ons).
+# Not found -> ask, unless packages/hba/.no_hbc exists (written when the answer is no).
+# Removing the file waits until all downloads are in (see "Put the downloaded files in place").
 
 COEX="packages/hba/hba_hbc_coexistence.yaml"
-if [ -f "${CONFIG_DIR}/${COEX}" ]; then
+NO_HBC="packages/hba/.no_hbc"
+COEX_REMOVE=false
+COEX_MARK=false
+COEX_UNMARK=false
+HBC_FOUND=""
+for _f in packages/house_battery_control.yaml packages/house_battery_control_config.yaml; do
+    if [ -f "${CONFIG_DIR}/${_f}" ]; then
+        HBC_FOUND="$_f"
+        break
+    fi
+done
+if [ -z "$HBC_FOUND" ]; then
+    for _f in /addon_configs/a0d7b954_nodered/flows.json "${CONFIG_DIR}/node-red/flows.json"; do
+        if [ -f "$_f" ] && grep -q "house_battery_control" "$_f"; then
+            HBC_FOUND="$_f"
+            break
+        fi
+    done
+fi
+
+if [ -n "$HBC_FOUND" ]; then
     download "$COEX" "${CONFIG_DIR}/${COEX}"
-    ok "${COEX} (updated)"
-    echo ""
+    ok "${COEX}  (HBC found: ${HBC_FOUND})"
+    if [ -f "${CONFIG_DIR}/${NO_HBC}" ]; then COEX_UNMARK=true; fi
+elif [ -f "${CONFIG_DIR}/${NO_HBC}" ]; then
+    if [ -f "${CONFIG_DIR}/${COEX}" ]; then
+        COEX_REMOVE=true
+    else
+        say "HBC coexistence file skipped (${NO_HBC} exists)."
+    fi
+elif [ -f "${CONFIG_DIR}/${COEX}" ]; then
+    say "HBC not found in packages/ or in Node-RED's flows.json."
+    if ask "Remove the HBC coexistence file? (keep it if HBC is installed somewhere else)"; then
+        COEX_REMOVE=true
+        COEX_MARK=true
+    else
+        download "$COEX" "${CONFIG_DIR}/${COEX}"
+        ok "${COEX} (updated)"
+    fi
 elif ask "Install HBC coexistence file? (only needed if you have or previously had Home Battery Control / Node-RED)"; then
     download "$COEX" "${CONFIG_DIR}/${COEX}"
     ok "${COEX}"
-    echo ""
+else
+    COEX_MARK=true
 fi
+echo ""
 
 # ── hba_config.yaml — first install only ─────────────────────────────────────
 # Contains the user's P1 sensor definition. Never overwritten after initial
@@ -314,14 +358,33 @@ fi
 install_staged
 ok "${#STAGED[@]} files installed"
 
+# HBC coexistence: the decision made above, now that nothing can stop the install.
+if [ "$COEX_UNMARK" = true ]; then
+    rm -f "${CONFIG_DIR}/${NO_HBC}"
+    say "Removed ${NO_HBC}: HBC is installed again."
+fi
+if [ "$COEX_MARK" = true ]; then
+    : > "${CONFIG_DIR}/${NO_HBC}"
+    say "Wrote ${NO_HBC}: the installer will not ask about HBC again (delete it to be asked)."
+fi
+if [ "$COEX_REMOVE" = true ]; then
+    mv -f "${CONFIG_DIR}/${COEX}" "${CONFIG_DIR}/${COEX}.removed"
+    ok "${COEX} moved to ${COEX}.removed (HA only loads *.yaml)"
+    say "After the restart, remove what shows as 'not provided' in Settings > Entities: search"
+    say "hba_hbc, hba_take_control, hba_yield_to_hbc and conflict_guard."
+fi
+
 # ── Obsolete files — removed on update ───────────────────────────────────────
 # Files a previous HBA version shipped that no longer exist. Left on disk they
 # would keep loading. hba_strategy_dynamic_v2.yaml (renamed to
 # hba_strategy_dynamic.yaml in r22, which also replaced the old Dynamic v1 file
 # of that name) would define sensor.hba_energy_prices_data a second time.
+# hba_labs_presence.yaml was renamed to hba_presence.yaml in r28 (entity IDs without "labs", user 2026-11-25);
+# both files loaded together would define the presence helpers twice.
 
 OBSOLETE_FILES=(
     packages/hba/hba_strategy_dynamic_v2.yaml
+    packages/hba/hba_labs_presence.yaml
 )
 
 for f in "${OBSOLETE_FILES[@]}"; do
@@ -421,7 +484,7 @@ if ! grep -q "home-battery-assistant" "$CONF" 2>/dev/null; then
     echo "    home-battery-assistant:"
     echo "      mode: yaml"
     echo "      title: Home Battery Assistant"
-    echo "      icon: mdi:battery-charging"
+    echo "      icon: mdi:home-battery"
     echo "      filename: lovelace/battery_assistant.yaml"
     echo ""
     NEEDS_ACTION=true
@@ -441,6 +504,16 @@ if ! grep -qE "^\s*- modbus" "$CONF" 2>/dev/null; then
     say "you want to keep visible in the logbook."
     echo ""
     NEEDS_ACTION=true
+fi
+
+# The preview dashboard became the HBA dashboard on 2026-12-09 (user): an old copy is no longer
+# updated. Only a reminder; the file and its registration are the user's to remove.
+if [ -f "${CONFIG_DIR}/lovelace/battery_assistant_preview.yaml" ]; then
+    warn "The HBA preview dashboard is still installed but no longer updated:"
+    say "lovelace/battery_assistant_preview.yaml (usually /hba-preview/). Its content is now the"
+    say "Home Battery Assistant dashboard. Remove its 'lovelace: dashboards:' entry from"
+    say "configuration.yaml and delete the file when you no longer need it."
+    echo ""
 fi
 
 # ── Done ──────────────────────────────────────────────────────────────────────
