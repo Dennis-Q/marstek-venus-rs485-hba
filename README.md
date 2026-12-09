@@ -347,9 +347,9 @@ A conflict guard fires automatically if both systems are detected running in Ful
 at the same time — it disables HBA and creates a persistent HA notification so you can
 recover cleanly.
 
-`apply_defaults` sets the Node-RED addon slug to `a0d7b954_nodered` (the standard HAOS
-slug). If your Node-RED addon uses a different slug, update
-`input_text.hba_hbc_nodered_addon_slug` in Advanced Settings.
+The handoff uses the Node-RED addon slug `a0d7b954_nodered` (the standard HAOS slug) while
+`input_text.hba_hbc_nodered_addon_slug` is empty. If your Node-RED addon uses a different slug,
+enter it there in Advanced Settings.
 
 ### Battery Assisted EV Charging
 

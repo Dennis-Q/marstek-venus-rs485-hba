@@ -2388,11 +2388,12 @@ script:
         target: { entity_id: input_number.hba_battery_assist_max_discharge_power }
         data: { value: 0 }
       # ── HBC coexistence ───────────────────────────────────────────────────────
-      # Optional package (hba_hbc_coexistence.yaml): skip when not installed, or
-      # this step fails and aborts the rest of apply_defaults.
-      - if:
-          - "{{ has_value('input_text.hba_hbc_nodered_addon_slug') }}"
-        then:
-          - action: input_text.set_value
-            target: { entity_id: input_text.hba_hbc_nodered_addon_slug }
-            data: { value: "a0d7b954_nodered" }
+      # Commented out 2026-12-09: naming the optional file's entity here gave a Spook repair on
+      # installs without hba_hbc_coexistence.yaml (prod 12-08). That file now falls back to the
+      # standard slug a0d7b954_nodered while the field is empty.
+      # - if:
+      #     - "{{ has_value('input_text.hba_hbc_nodered_addon_slug') }}"
+      #   then:
+      #     - action: input_text.set_value
+      #       target: { entity_id: input_text.hba_hbc_nodered_addon_slug }
+      #       data: { value: "a0d7b954_nodered" }

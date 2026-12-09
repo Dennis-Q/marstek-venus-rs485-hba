@@ -82,6 +82,10 @@ This document covers HBA-specific changes only.
   it to `hba_hbc_coexistence.yaml.removed`. Before, an installed coexistence file was always updated, also long after
   HBC was removed. After a removal, delete the `hba_hbc_*`, `hba_take_control`, `hba_yield_to_hbc` and conflict guard
   entities that show as "not provided".
+- **`script.hba_apply_defaults` no longer sets the HBC Node-RED add-on slug.** It named an entity of the optional
+  coexistence file, which Spook reports as an unknown entity on installs without that file. The handoff scripts
+  now use the standard slug `a0d7b954_nodered` while `input_text.hba_hbc_nodered_addon_slug` is empty; a slug
+  you entered yourself is kept.
 - **Planned: the battery covers the house at break-even.** In the choice between Full stop and Zero import /
   Self-consumption, the wear cost no longer counts on what the battery gives the house, so the battery covers the
   house as soon as a stored kWh saves more than it is worth later. Zero import also covers what the house uses
