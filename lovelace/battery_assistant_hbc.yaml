@@ -1,3 +1,6 @@
+# Home Battery Assistant — HBC-based dashboard (URL /hba-hbc/). The HBA dashboard until 2026-12-09, kept
+# close to Home Battery Control's layout for users switching over. Lacks most HBA features (Planned, car,
+# Savings, decision log, Labs); the HBA dashboard is lovelace/battery_assistant.yaml.
 views:
   # ── VIEW 1: HOME ────────────────────────────────────────────────────────────
   - type: sections
@@ -8,10 +11,23 @@ views:
     header:
       card:
         type: markdown
-        content: '### Home Battery Assistant *(HBA v4.10.1-r28)*'
+        content: '### Home Battery Assistant, HBC based *(HBA v4.10.1-r28)*'
         text_only: true
     cards: []
     sections:
+
+      # HBC-based dashboard: say what is missing compared with the HBA dashboard (user 2026-12-09)
+      - type: grid
+        cards:
+          - type: markdown
+            grid_options:
+              columns: full
+            content: >-
+              <ha-alert alert-type="warning" title="HBC-based dashboard">This dashboard follows the layout of
+              Home Battery Control (HBC), for users switching over. Most HBA features are missing here:
+              the Planned strategy, the Car / EV planning, Savings, the decision log and Labs. Use the
+              <a href="/home-battery-assistant/">Home Battery Assistant dashboard</a> for those.</ha-alert>
+            text_only: true
 
       # Entity health alert (only shown when binary_sensor.hba_entity_health is on)
       - type: grid
@@ -398,7 +414,7 @@ views:
             heading_style: subtitle
             tap_action:
               action: navigate
-              navigation_path: /home-battery-assistant/advanced-settings
+              navigation_path: /hba-hbc/advanced-settings
             visibility:
               - condition: and
                 conditions:
@@ -807,7 +823,7 @@ views:
             heading_style: subtitle
             tap_action:
               action: navigate
-              navigation_path: /home-battery-assistant/dynamic
+              navigation_path: /hba-hbc/dynamic
             visibility:
               - condition: state
                 entity: input_select.hba_strategy
@@ -992,7 +1008,7 @@ views:
             heading_style: subtitle
             tap_action:
               action: navigate
-              navigation_path: /home-battery-assistant/self-consumption
+              navigation_path: /hba-hbc/self-consumption
           - type: markdown
             content: >-
               <ha-alert alert-type="warning">High controller sensitivity,
@@ -1026,7 +1042,7 @@ views:
             heading_style: subtitle
             tap_action:
               action: navigate
-              navigation_path: /home-battery-assistant/self-consumption
+              navigation_path: /hba-hbc/self-consumption
 
       # Battery status
       - type: grid
@@ -1268,7 +1284,7 @@ views:
             heading_style: subtitle
             tap_action:
               action: navigate
-              navigation_path: /home-battery-assistant/insights
+              navigation_path: /hba-hbc/insights
           - type: markdown
             content: '---'
             text_only: true
@@ -2242,7 +2258,7 @@ views:
               icon: mdi:weather-sunny
               tap_action:
                 action: navigate
-                navigation_path: /home-battery-assistant/advanced-settings
+                navigation_path: /hba-hbc/advanced-settings
               hide_state: true
               color: amber
           - type: heading
@@ -3300,21 +3316,21 @@ views:
             heading_style: subtitle
             tap_action:
               action: navigate
-              navigation_path: /home-battery-assistant/notifications
+              navigation_path: /hba-hbc/notifications
           - type: heading
             icon: mdi:power-plug-off
             heading: EV Stop Trigger
             heading_style: subtitle
             tap_action:
               action: navigate
-              navigation_path: /home-battery-assistant/ev-charge
+              navigation_path: /hba-hbc/ev-charge
           - type: heading
             icon: mdi:car-electric
             heading: Timed EV Charge
             heading_style: subtitle
             tap_action:
               action: navigate
-              navigation_path: /home-battery-assistant/ev-charge
+              navigation_path: /hba-hbc/ev-charge
 
       - type: grid
         cards:
