@@ -419,24 +419,30 @@ not switch RS485 back on, sends it no commands and no limit writes, and in a pow
 limits reserved for it. A banner shows while the mode is on. Switch it off when the maintenance is done:
 HBA switches RS485 back on at once.
 
-### Preview dashboard
+### HBC-based dashboard
 
-Next to the Home Battery Assistant dashboard (kept close to HBC's, for users switching over) the
-installer also downloads `lovelace/battery_assistant_preview.yaml`: the new HBA dashboard with
-HBA's own improvements, tried out there first. It only appears once registered:
+`lovelace/battery_assistant.yaml` is the HBA dashboard, with all of HBA's views (Planned, Car / EV,
+Savings, Insights with the decision log, Labs). Until 2026-12-09 it was the preview dashboard
+(`/hba-preview/`). The dashboard that used to be the main one, kept close to Home Battery Control's
+layout for users switching over, is still downloaded as `lovelace/battery_assistant_hbc.yaml`. It lacks
+most HBA features, and says so at the top. It only appears once registered:
 
 ```yaml
 lovelace:
   dashboards:
-    hba-preview:
+    hba-hbc:
       mode: yaml
-      title: HBA (preview)
+      title: HBA (HBC based)
       icon: mdi:home-battery
       show_in_sidebar: true
-      filename: lovelace/battery_assistant_preview.yaml
+      filename: lovelace/battery_assistant_hbc.yaml
 ```
 
-(Add the `hba-preview:` entry under your existing `lovelace: dashboards:`; restart Home Assistant.)
+(Add the `hba-hbc:` entry under your existing `lovelace: dashboards:`; restart Home Assistant. The URL must
+be `hba-hbc`: its links point there.)
+
+**Had the preview registered?** `lovelace/battery_assistant_preview.yaml` is no longer updated (the installer
+reminds you). Remove its `hba-preview:` entry and delete the file.
 
 ### Why is charging limited?
 

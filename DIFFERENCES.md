@@ -165,6 +165,10 @@ scale automatically. HBC does not support sub-hourly resolution.
 
 ## Dashboard differences
 
+HBA ships two dashboards (2026-12-09): `lovelace/battery_assistant.yaml`, the HBA dashboard with all HBA
+views, and the optional `lovelace/battery_assistant_hbc.yaml`, close to HBC's layout for users switching over
+(no Planned, Car / EV planning, Savings, decision log or Labs). The sections below compare with HBC.
+
 ### Insights view
 
 HBC's Insights view shows a live Node-RED flow trace via `sensor.home_battery_control_trace`

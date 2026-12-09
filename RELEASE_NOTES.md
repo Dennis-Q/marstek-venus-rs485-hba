@@ -73,6 +73,12 @@ This document covers HBA-specific changes only.
   from then on.
 
 ### Changed
+- **The preview dashboard is now the HBA dashboard** (user 2026-12-09). `lovelace/battery_assistant.yaml`
+  (`/home-battery-assistant/`) now has everything the preview had: Planned, Car / EV planning, Savings, the
+  decision log, Labs. The former main dashboard, close to HBC's layout, is kept as the optional
+  `lovelace/battery_assistant_hbc.yaml` (register it as `hba-hbc`, see README "HBC-based dashboard"); a banner
+  on it says which HBA features it lacks. The installer no longer downloads
+  `lovelace/battery_assistant_preview.yaml` and reminds you to remove an old copy and its `hba-preview:` entry.
 
 - **The installer decides about the HBC coexistence file by itself.** It installs or updates
   `hba_hbc_coexistence.yaml` without asking when Home Battery Control is found where HBC's guide puts it:

@@ -1,7 +1,6 @@
-# Home Battery Assistant — PREVIEW dashboard (HBA's own improvements, 2026-10-25 onward)
-# Registered separately (e.g. URL /hba-preview/) next to the HBC-like dashboard
-# (lovelace/battery_assistant.yaml), which stays as close to HBC as possible for switchers.
-# Changes from the dashboard review land here first; once approved this becomes the new HBA dashboard.
+# Home Battery Assistant — the HBA dashboard (URL /home-battery-assistant/).
+# Was the preview dashboard (/home-battery-assistant/, 2026-10-25 to 2026-12-09); the HBC-like dashboard it replaced
+# is still shipped as lovelace/battery_assistant_hbc.yaml (URL /hba-hbc/) for users switching from HBC.
 views:
   # ── VIEW 1: HOME ────────────────────────────────────────────────────────────
   - type: sections
@@ -402,7 +401,7 @@ views:
             heading_style: subtitle
             tap_action:
               action: navigate
-              navigation_path: /hba-preview/advanced-settings
+              navigation_path: /home-battery-assistant/advanced-settings
             visibility:
               - condition: and
                 conditions:
@@ -841,7 +840,7 @@ views:
             heading_style: subtitle
             tap_action:
               action: navigate
-              navigation_path: /hba-preview/dynamic
+              navigation_path: /home-battery-assistant/dynamic
             visibility:
               - condition: state
                 entity: input_select.hba_strategy
@@ -1026,7 +1025,7 @@ views:
             heading_style: subtitle
             tap_action:
               action: navigate
-              navigation_path: /hba-preview/self-consumption
+              navigation_path: /home-battery-assistant/self-consumption
           - type: markdown
             content: >-
               <ha-alert alert-type="warning">Controller set more aggressive than the
@@ -1062,9 +1061,9 @@ views:
             heading_style: subtitle
             tap_action:
               action: navigate
-              navigation_path: /hba-preview/self-consumption
+              navigation_path: /home-battery-assistant/self-consumption
 
-      # Savings summary (full view: /hba-preview/savings)
+      # Savings summary (full view: /home-battery-assistant/savings)
       - type: grid
         cards:
           - type: heading
@@ -1073,7 +1072,7 @@ views:
             icon: mdi:piggy-bank-outline
             tap_action:
               action: navigate
-              navigation_path: /hba-preview/savings
+              navigation_path: /home-battery-assistant/savings
             badges:
               - type: entity
                 entity: sensor.hba_savings
@@ -1082,7 +1081,7 @@ views:
                 icon: mdi:chevron-right
                 tap_action:
                   action: navigate
-                  navigation_path: /hba-preview/savings
+                  navigation_path: /home-battery-assistant/savings
           - type: statistic
             entity: sensor.hba_savings
             name: Saved today
@@ -1342,7 +1341,7 @@ views:
             heading_style: subtitle
             tap_action:
               action: navigate
-              navigation_path: /hba-preview/insights
+              navigation_path: /home-battery-assistant/insights
           - type: markdown
             content: '---'
             text_only: true
@@ -2318,7 +2317,7 @@ views:
               icon: mdi:weather-sunny
               tap_action:
                 action: navigate
-                navigation_path: /hba-preview/advanced-settings
+                navigation_path: /home-battery-assistant/advanced-settings
               hide_state: true
               color: amber
           - type: heading
@@ -4951,21 +4950,21 @@ views:
             heading_style: subtitle
             tap_action:
               action: navigate
-              navigation_path: /hba-preview/notifications
+              navigation_path: /home-battery-assistant/notifications
           - type: heading
             icon: mdi:power-plug-off
             heading: EV Stop Trigger
             heading_style: subtitle
             tap_action:
               action: navigate
-              navigation_path: /hba-preview/ev-charge
+              navigation_path: /home-battery-assistant/ev-charge
           - type: heading
             icon: mdi:car-electric
             heading: Timed EV charge
             heading_style: subtitle
             tap_action:
               action: navigate
-              navigation_path: /hba-preview/ev-charge
+              navigation_path: /home-battery-assistant/ev-charge
 
       - type: grid
         cards:

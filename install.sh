@@ -229,10 +229,10 @@ for f in "${CORE_FILES[@]}"; do
     ok "$f"
 done
 
-# Preview of the new HBA dashboard (optional — only shown once registered in configuration.yaml,
-# see README "Preview dashboard"). Downloaded on every install so it stays in step.
-download "lovelace/battery_assistant_preview.yaml" "${CONFIG_DIR}/lovelace/battery_assistant_preview.yaml"
-ok "lovelace/battery_assistant_preview.yaml  (preview dashboard, optional)"
+# HBC-based dashboard (optional — only shown once registered in configuration.yaml, see README
+# "HBC-based dashboard"): the HBA dashboard until 2026-12-09, kept for users switching from HBC.
+download "lovelace/battery_assistant_hbc.yaml" "${CONFIG_DIR}/lovelace/battery_assistant_hbc.yaml"
+ok "lovelace/battery_assistant_hbc.yaml  (HBC-based dashboard, optional)"
 
 echo ""
 
@@ -504,6 +504,16 @@ if ! grep -qE "^\s*- modbus" "$CONF" 2>/dev/null; then
     say "you want to keep visible in the logbook."
     echo ""
     NEEDS_ACTION=true
+fi
+
+# The preview dashboard became the HBA dashboard on 2026-12-09 (user): an old copy is no longer
+# updated. Only a reminder; the file and its registration are the user's to remove.
+if [ -f "${CONFIG_DIR}/lovelace/battery_assistant_preview.yaml" ]; then
+    warn "The HBA preview dashboard is still installed but no longer updated:"
+    say "lovelace/battery_assistant_preview.yaml (usually /hba-preview/). Its content is now the"
+    say "Home Battery Assistant dashboard. Remove its 'lovelace: dashboards:' entry from"
+    say "configuration.yaml and delete the file when you no longer need it."
+    echo ""
 fi
 
 # ── Done ──────────────────────────────────────────────────────────────────────
