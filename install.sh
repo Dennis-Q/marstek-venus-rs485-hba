@@ -484,7 +484,7 @@ if ! grep -q "home-battery-assistant" "$CONF" 2>/dev/null; then
     echo "    home-battery-assistant:"
     echo "      mode: yaml"
     echo "      title: Home Battery Assistant"
-    echo "      icon: mdi:battery-charging"
+    echo "      icon: mdi:home-battery"
     echo "      filename: lovelace/battery_assistant.yaml"
     echo ""
     NEEDS_ACTION=true

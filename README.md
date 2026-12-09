@@ -251,7 +251,7 @@ lovelace:
     home-battery-assistant:
       mode: yaml
       title: Home Battery Assistant
-      icon: mdi:battery-charging
+      icon: mdi:home-battery
       filename: lovelace/battery_assistant.yaml
 ```
 
@@ -433,7 +433,7 @@ lovelace:
     hba-hbc:
       mode: yaml
       title: HBA (HBC based)
-      icon: mdi:home-battery
+      icon: mdi:battery-charging
       show_in_sidebar: true
       filename: lovelace/battery_assistant_hbc.yaml
 ```

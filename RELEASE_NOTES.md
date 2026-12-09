@@ -79,6 +79,8 @@ This document covers HBA-specific changes only.
   `lovelace/battery_assistant_hbc.yaml` (register it as `hba-hbc`, see README "HBC-based dashboard"); a banner
   on it says which HBA features it lacks. The installer no longer downloads
   `lovelace/battery_assistant_preview.yaml` and reminds you to remove an old copy and its `hba-preview:` entry.
+  The suggested sidebar icons follow the dashboards: `mdi:home-battery` (was the preview's) for the HBA
+  dashboard, `mdi:battery-charging` for the HBC-based one; change the `icon:` in your `configuration.yaml` if you like.
 
 - **The installer decides about the HBC coexistence file by itself.** It installs or updates
   `hba_hbc_coexistence.yaml` without asking when Home Battery Control is found where HBC's guide puts it:
