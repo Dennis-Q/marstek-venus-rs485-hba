@@ -11,9 +11,26 @@ This document covers HBA-specific changes only.
 
 ---
 
-## Unreleased (dev builds report v4.10.1-r28)
+## v4.10.1-r28 — December 2026 — Major
 
-### Upgrading — Labs presence renamed (only if you use it)
+**Major release:** the dashboards change places and a few things need a step from you. Read *Upgrading* first.
+
+### Upgrading from r27 — read this first
+
+- **Dashboards swapped.** `lovelace/battery_assistant.yaml` (`/home-battery-assistant/`) is now the full HBA
+  dashboard (the former preview: Planned, Car, Savings, decision log, Labs). The former main dashboard, close to
+  HBC's layout, is the optional `lovelace/battery_assistant_hbc.yaml`; register it as `hba-hbc` if you want to keep
+  it (README *HBC-based dashboard*). The installer no longer updates `lovelace/battery_assistant_preview.yaml`:
+  remove that file and its `hba-preview:` entry in `configuration.yaml`, then restart HA. See *Changed*.
+- **Battery files: replace them** (recommended on HA 2026.12): it stops the "Received invalid sensor state:
+  unknown" errors. The installer puts the new ones next to yours as `.new`. See *Fixed*.
+- **Flow label texts changed** (table under *Changed*). Only if your own automations or cards compare with them.
+- **HBC coexistence file:** the installer now decides by itself whether it is needed and offers to remove it when
+  HBC is gone. Afterwards delete the `hba_hbc_*` entities HA shows as "not provided". See *Changed*.
+- **Removed:** `input_number.hba_control_debug` (unused); delete it if HA lists it as not provided.
+
+#### Labs presence renamed (only if you use it)
+
 
 - **Labs presence has new entity IDs without "labs"**, so they can stay the same if the feature ever leaves Labs:
   `hba_labs_presence*` → `hba_presence*`, `hba_labs_floor_N_*` → `hba_presence_floor_N_*`,
