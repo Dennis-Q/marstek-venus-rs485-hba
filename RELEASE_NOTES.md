@@ -23,6 +23,14 @@ This document covers HBA-specific changes only.
   Install by hand: copy the dashboard and `packages/hba/hba_dev_dashboard.yaml` (its two helpers), register the
   dashboard as `hba-dev` and restart. `battery_assistant.yaml` is unchanged.
 
+### Changed
+
+- **Planned: no short stop at the hour change for less than a cent.** Batteries that reach their Charge target in
+  the last 5 minutes now go straight on into the next Charge hour when that hour is at most €0.01/kWh cheaper (was:
+  only when it was not cheaper; Sell the same the other way round). A car hour whose kWh are in keeps charging
+  in its last 10 minutes when the next hour is also a car hour, at most €0.01/kWh cheaper. Before, both stopped for
+  8 s to 8 min and started again at the hour, two extra charger switches for a gain of less than a cent.
+
 ---
 
 ## v4.10.1-r28 — December 2026 — Major

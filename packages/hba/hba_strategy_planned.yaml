@@ -168,13 +168,23 @@ template:
                  and as_timestamp(now())
                      - as_timestamp(state_attr('sensor.hba_planned_strategy', 'plan_made'), 0) < 7200) }}
         attributes:
+          # A car hour whose kWh are in stays force in its last 10 minutes when the next slot is a car
+          # hour too, at most 0.01 EUR/kWh cheaper: prod 2026-12-11 the car stopped at 02:53 and 03:59
+          # and started again at 03:01 / 04:00, two charger switches for less than a cent (user
+          # 2026-12-11: unneeded). Ten minutes, not the batteries' five (user 2026-12-11): a car stop switches
+          # the charger and takes ~40 s to ramp up again (03:01:00 -> 03:01:42), the batteries only change a
+          # setpoint. It covers the 02:53 stop; at the car's 10.7 kW that is 1.8 kWh at most.
           ev_mode: >-
             {%- set plan = state_attr('sensor.hba_planned_strategy', 'plan') or [] -%}
-            {%- set cur = plan | selectattr('ts', 'le', as_timestamp(now()) | int) | list | last | default(none) -%}
+            {%- set n = as_timestamp(now()) | int -%}
+            {%- set cur = plan | selectattr('ts', 'le', n) | list | last | default(none) -%}
+            {%- set nxt = plan | selectattr('ts', 'gt', n) | first | default(none) -%}
+            {%- set run_on = cur is not none and nxt is not none and cur.get('ev') and nxt.get('ev')
+                and nxt.ts - n <= 600 and cur.b | float(9) <= nxt.b | float(0) + 0.01 -%}
             {{ 'battery' if is_state('binary_sensor.hba_battery_assist_active', 'on')
                else ('force' if cur is not none and cur.get('ev')
-                     and not (state_attr('sensor.hba_ev_hour_energy', 'done') == true
-                         and state_attr('sensor.hba_ev_hour_energy', 'slot') | int(0) == cur.ts)
+                     and (run_on or not (state_attr('sensor.hba_ev_hour_energy', 'done') == true
+                         and state_attr('sensor.hba_ev_hour_energy', 'slot') | int(0) == cur.ts))
                else ('solar' if is_state('binary_sensor.hba_ev_solar_allowed', 'on') else 'wait')) }}
           ev_limit: >-
             {%- set plan = state_attr('sensor.hba_planned_strategy', 'plan') or [] -%}
@@ -2622,7 +2632,9 @@ script:
           # Charge slot, the next slot's target instead -- when this slot's buy price is not higher
           # (Sell: the next Sell, sell price not lower). Then the batteries go straight on: prod
           # 2026-11-18 05:58:56 reached the target with 64 s left, stopped and started again at 06:00
-          # (user 2026-11-18). With a dearer slot next it still stops: the plan chose that.
+          # (user 2026-11-18). With a dearer slot next it still stops: the plan chose that. "Not higher"
+          # allows 0.01 EUR/kWh: prod 2026-12-11 02:59 and 03:59 stopped 8 s / 51 s for a next hour
+          # 0.008 / 0.002 cheaper, a gain of less than a cent (user 2026-12-11: unneeded).
           target: >-
             {%- set t = state_attr('sensor.hba_planned_strategy', 'target_energy') | float(-1) -%}
             {%- set plan = state_attr('sensor.hba_planned_strategy', 'plan') or [] -%}
@@ -2632,10 +2644,10 @@ script:
             {%- set near = t >= 0 and cur is not none and nxt is not none
                 and act in ['Charge', 'Sell'] and cur.a == act and nxt.a == act
                 and nxt.ts - n <= 300 and nxt.e1 is defined -%}
-            {%- if near and act == 'Charge' and cur.b | float(9) <= nxt.b | float(0)
+            {%- if near and act == 'Charge' and cur.b | float(9) <= nxt.b | float(0) + 0.01
                 and nxt.e1 | float(0) > t -%}
               {{ nxt.e1 | float(0) }}
-            {%- elif near and act == 'Sell' and cur.s | float(0) >= nxt.s | float(9)
+            {%- elif near and act == 'Sell' and cur.s | float(0) >= nxt.s | float(9) - 0.01
                 and nxt.e1 | float(0) < t -%}
               {{ nxt.e1 | float(0) }}
             {%- else -%}
