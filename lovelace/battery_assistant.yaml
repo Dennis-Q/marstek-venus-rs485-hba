@@ -2822,6 +2822,43 @@ views:
               use it when the house needs it. Usually 0. The sun is counted per half hour of the forecast,
               so sun late in an hour does not cover the house earlier in that hour._</font>
           - type: heading
+            heading: Price outlook
+            heading_style: subtitle
+            icon: mdi:crystal-ball
+          - type: entities
+            entities:
+              - entity: input_select.hba_price_outlook_mode
+                name: Price outlook
+              - entity: sensor.hba_price_outlook
+                name: A kWh tomorrow is worth about
+          - type: markdown
+            text_only: true
+            content: >-
+              {%- set po = states.sensor.hba_price_outlook -%}
+              {%- if po is not none and po.attributes.get('check') -%}
+              {%- set c = po.attributes.check -%}
+              {%- set t = po.attributes.get('tonight') or {} -%}
+              {%- set names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] -%}
+              {%- set ns = namespace(l=[]) -%}
+              {%- for v in po.attributes.get('by_weekday') or [] -%}
+                {%- set ns.l = ns.l + [names[loop.index0] ~ ' ' ~ ('€%.3f' | format(v) if v is number else '–')] -%}
+              {%- endfor -%}
+              {%- set tonight = ('fill free room at prices up to €%.3f' | format(t.pays_up_to)) if t.get('fill')
+                  else 'no reason to fill free room' -%}
+              {%- set cheapest = (' (cheapest €%.3f)' | format(t.cheapest)) if t.get('cheapest') is number else '' -%}
+              Per weekday: {{ ns.l | join(', ') }}<br>
+              Tonight: {{ tonight }}{{ cheapest }}.<br>
+              Last {{ c.nights }} nights, 1 kWh a night: {{ c.fills }} fills, {{ c.right }} right, net €{{
+                '%+.2f' | format(c.gain) }}. Updated {{
+                as_timestamp(po.attributes.updated) | timestamp_custom('%d-%m %H:%M') }}.
+              {%- else -%}
+              No outlook yet: set Preview or On (calculated at 00:20, needs 2 weeks of price statistics).
+              {%- endif %}
+          - type: markdown
+            text_only: true
+            content: >-
+              <font color=grey>_**Price outlook:** the plan only knows today's prices (tomorrow's after about 13:00) and values energy left at the end at the lowest price of its last 12 hours, so it seldom fills free room on a cheap night before a dear day. The outlook guesses what a kWh is worth on the next day from the same weekday of the last 4 weeks. **Preview** only calculates and writes one Logbook line a night (*HBA Price outlook*); **On** lets the plan use it (only when higher, less €0.02). Check the *fills / right / net* line before switching it on: a backtest over a year gave about €10 a year with 5 kWh of free room._</font>
+          - type: heading
             heading: House use per hour
             heading_style: subtitle
             icon: mdi:home-clock-outline

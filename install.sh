@@ -221,6 +221,7 @@ CORE_FILES=(
     packages/hba/hba_notifications.yaml
     packages/hba/hba_presence.yaml
     packages/hba/hba_savings.yaml
+    packages/hba/hba_price_outlook.yaml
     lovelace/battery_assistant.yaml
 )
 

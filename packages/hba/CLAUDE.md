@@ -34,3 +34,20 @@ Proof: `cmp_plan.py`-style render of the template at a fixed time in 7 situation
 to car offered, cold cells with prediction, with and without car), inputs re-set until stable (the fake
 batteries overwrite test states on their poll); old vs new identical within 1e-9 in plan and summary.
 Dev: 0.35 -> 0.15-0.21 s without the prediction, 0.46 -> 0.33-0.36 s with it.
+
+## Price outlook (2026-12-13, `hba_price_outlook.yaml`)
+
+- Separate function by user request: `input_select.hba_price_outlook_mode` Off (nothing runs) / Preview (calculate
+  + one Logbook line a night) / On (Planned uses it). Planned only reads `sensor.hba_price_outlook` attribute
+  `by_weekday` + `margin` at the end value, and only in On; `summary.end_outlook` shows the value used.
+- Nightly 00:20 (`hba_price_outlook_update`): `recorder.get_statistics` of the price sensor
+  (`input_text.hba_strategy_dynamic_frank_sensor_entity_id`), 60 days, types mean + state (Frank is
+  state_class total: only `state`). Per day value = min(night min / eta + wear, avg of 4 dearest 07-24);
+  per weekday the average of the last 4 same weekdays (>= 2). eta / wear from Planned's last summary.
+- End value with the outlook: (value - wear - 0.02) x ed, only when higher than end_b x ed. Margin 0.02 from the
+  backtest (58 -> 68 % right). Backtest + numbers: private repo `tests/price_predict/backtest.py`,
+  `claude-memory/hba-backlog.md` "2026-12-13 — Price prediction".
+- `check` replays the rule on the last 28 nights with 1 kWh a night (fills / right / net EUR): the success
+  criterion before switching On on prod (>= 65 % right and net > 0 after 4 weeks of Preview).
+- Dev test 12-13: 60 days used, Monday 0.407 (real Mon 0.37-0.43); On: end value 0.286 -> 0.358 = (0.413 - 0.02)
+  x sqrt(0.83); plan rows unchanged on dev (batteries already full and selling Monday).
