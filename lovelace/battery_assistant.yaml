@@ -4744,6 +4744,20 @@ views:
                   days: 3650
             grid_options:
               columns: full
+          # The tiles open the sensor's running total (the statistic card has no tap action): the history
+          # per day sits here instead (user 2026-12-13)
+          - type: statistics-graph
+            title: Per day, last 30 days
+            entities:
+              - entity: sensor.hba_savings
+                name: Saved
+            stat_types:
+              - change
+            period: day
+            days_to_show: 30
+            chart_type: bar
+            grid_options:
+              columns: full
 
       # Compared with Self-consumption
       - type: grid
@@ -4807,6 +4821,20 @@ views:
                   days: 3650
             grid_options:
               columns: full
+          # The tiles open the sensor's running total (the statistic card has no tap action): the history
+          # per day sits here instead (user 2026-12-13)
+          - type: statistics-graph
+            title: Per day, last 30 days
+            entities:
+              - entity: sensor.hba_savings_vs_self_consumption
+                name: vs Self-consumption
+            stat_types:
+              - change
+            period: day
+            days_to_show: 30
+            chart_type: bar
+            grid_options:
+              columns: full
 
       # Self-consumption alone vs no batteries (the simulated battery): Saved = this + Compared with Self-consumption
       - type: grid
@@ -4867,6 +4895,90 @@ views:
               rolling_window:
                 duration:
                   days: 3650
+            grid_options:
+              columns: full
+          # The tiles open the sensor's running total (the statistic card has no tap action): the history
+          # per day sits here instead (user 2026-12-13)
+          - type: statistics-graph
+            title: Per day, last 30 days
+            entities:
+              - entity: sensor.hba_savings_self_consumption
+                name: Self-consumption alone
+            stat_types:
+              - change
+            period: day
+            days_to_show: 30
+            chart_type: bar
+            grid_options:
+              columns: full
+
+      # Gain on charging a compensated car (EV project, packages/ev/ev_compensation.yaml): HBA plans the
+      # car's charging, so its result belongs on the same page (user 2026-12-13). Hidden without the EV
+      # project's sensor.
+      - type: grid
+        visibility:
+          - condition: state
+            entity: sensor.ev_compensation_gain
+            state_not: unavailable
+        cards:
+          - type: heading
+            heading: Car compensation
+            heading_style: title
+            icon: mdi:car-electric-outline
+          - type: markdown
+            grid_options:
+              columns: full
+            content: >-
+              What charging a compensated car at home gained: the max price you are reimbursed
+              ({{ states('input_number.ev_window_charging_max_price') }} EUR/kWh) minus what each kWh cost
+              (grid and batteries at the buy price, sun at the sell price given up). Not part of Saved above.
+          - type: statistic
+            entity: sensor.ev_compensation_gain
+            name: Today
+            stat_type: change
+            period:
+              calendar:
+                period: day
+            grid_options:
+              columns: 6
+          - type: statistic
+            entity: sensor.ev_compensation_gain
+            name: Last 7 days
+            stat_type: change
+            period:
+              rolling_window:
+                duration:
+                  days: 7
+            grid_options:
+              columns: 6
+          - type: statistic
+            entity: sensor.ev_compensation_gain
+            name: This month
+            stat_type: change
+            period:
+              calendar:
+                period: month
+            grid_options:
+              columns: 6
+          - type: statistic
+            entity: sensor.ev_compensation_gain
+            name: This year
+            stat_type: change
+            period:
+              calendar:
+                period: year
+            grid_options:
+              columns: 6
+          - type: statistics-graph
+            title: Per day, last 30 days
+            entities:
+              - entity: sensor.ev_compensation_gain
+                name: Car compensation
+            stat_types:
+              - change
+            period: day
+            days_to_show: 30
+            chart_type: bar
             grid_options:
               columns: full
 

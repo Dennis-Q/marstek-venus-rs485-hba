@@ -33,6 +33,11 @@ This document covers HBA-specific changes only.
 
 ### Changed
 
+- **Savings view: history per day under each block.** The tiles open the sensor's running total when clicked (the
+  statistic card has no tap action), which showed a confusing number; each block now has its own bar chart of
+  the last 30 days right under its tiles, so you see on which days it gained or lost. With the EV project
+  installed (0.2.21 or later) a **Car compensation** block shows what charging a compensated car gained
+  (`sensor.ev_compensation_gain`); hidden without it.
 - **Planned: no short stop at the hour change for less than a cent.** Batteries that reach their Charge target in
   the last 5 minutes now go straight on into the next Charge hour when that hour is at most €0.01/kWh cheaper (was:
   only when it was not cheaper; Sell the same the other way round). A car hour whose kWh are in keeps charging
