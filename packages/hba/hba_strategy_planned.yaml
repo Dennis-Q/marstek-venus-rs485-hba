@@ -581,6 +581,14 @@ template:
           {{ e not in ['', 'unknown', 'unavailable'] and is_number(states(e)) }}
         for: "00:00:10"
         id: room
+    # Not while HA is stopping (sensor.hba_ha_stopping in hba_strategies_core.yaml; prod 2026-12-14 a plan
+    # made with the batteries already unloaded said "No battery data"). The start plan always runs: it may
+    # come before the start event has cleared the sensor.
+    conditions:
+      - condition: template
+        value_template: >-
+          {%- set t = as_datetime(states('sensor.hba_ha_stopping'), none) -%}
+          {{ trigger.platform == 'homeassistant' or t is none or (now() - t).total_seconds() > 60 }}
     actions:
       # `this` is not available in trigger actions -- read the previous plan by entity id.
       - variables:
@@ -3147,6 +3155,11 @@ automation:
       - condition: state
         entity_id: input_select.hba_strategy
         state: Planned
+      # Not while HA is stopping (sensor.hba_ha_stopping in hba_strategies_core.yaml)
+      - condition: template
+        value_template: >-
+          {%- set t = as_datetime(states('sensor.hba_ha_stopping'), none) -%}
+          {{ t is none or (now() - t).total_seconds() > 60 }}
     actions:
       - variables:
           # The part of a label up to the Planned decision (see the comment above)

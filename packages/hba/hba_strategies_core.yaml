@@ -27,6 +27,9 @@
 #     hba_power_group_restore_own_limits — power groups: the batteries' limit registers
 #   • hba_bms_limit_log, hba_power_limit_log — Logbook lines when the BMS / a limit (main fuse, car first,
 #     Balance, BMS) starts or stops limiting the batteries (decision log, sensor.hba_decision_log)
+#   sensors
+#   • sensor.hba_ha_stopping — when HA started to stop; the control loop, the Planned plan and its
+#     decision log skip for 60 s after it
 #   scripts
 #   • hba_run_strategy   — strategy dispatcher (reads input_select.hba_strategy)
 #   • hba_apply_master_mode — pushes RS485/work-mode settings to all batteries
@@ -64,6 +67,11 @@ automation:
       - condition: state
         entity_id: input_select.hba_marstek_master_battery_mode
         state: "Full control"
+      # Not while HA is stopping (sensor.hba_ha_stopping, below)
+      - condition: template
+        value_template: >-
+          {%- set t = as_datetime(states('sensor.hba_ha_stopping'), none) -%}
+          {{ t is none or (now() - t).total_seconds() > 60 }}
     actions:
       # Settle delay. The usual P1 template (consumption − production) re-renders once per
       # source sensor, so one DSMR telegram yields two state changes: the first pairs the
@@ -885,6 +893,30 @@ automation:
               {{ (o.direction | capitalize) ~ ' no longer limited (was ' ~ o.reason ~ '); the batteries can do '
                  ~ '%.1f' | format(a.max_w | float(0) / 1000) ~ ' kW now.' }}
             {%- endif -%}
+
+template:
+  # ── HA stopping ──────────────────────────────────────────────────────────────
+  # The time HA started to stop, cleared when HA starts. The control loop, the Planned plan and its
+  # decision log skip while it is less than 60 s old. Prod 2026-12-14 13:29:47 (a restart): the batteries'
+  # Modbus entities went unavailable 5 s into the stop and HBA ran on for 22 s, logging "Zero import
+  # (empty) -> Full stop" and "No plan: No battery data" and writing into unloaded entities.
+  # The 60 s limit, not the start event, ends the pause: a missed start event cannot keep HBA stopped,
+  # it only ends the pause sooner. That prod restart took 39 s from the stop to the start event; a
+  # restored stop time keeps HBA quiet while HA is still starting, until the start event clears it.
+  # A missing or unknown sensor reads as "not stopping", so this can only ever pause HBA for 60 s.
+  - triggers:
+      - trigger: homeassistant
+        event: shutdown
+        id: stop
+      - trigger: homeassistant
+        event: start
+        id: start
+    sensor:
+      - name: "HBA HA Stopping"
+        unique_id: hba_ha_stopping
+        device_class: timestamp
+        icon: mdi:power-cycle
+        state: "{{ now().isoformat() if trigger.id == 'stop' else none }}"
 
 script:
   # ── Strategy dispatcher ───────────────────────────────────────────────────────

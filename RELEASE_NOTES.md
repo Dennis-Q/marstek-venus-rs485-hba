@@ -79,6 +79,11 @@ This document covers HBA-specific changes only.
 
 ### Fixed
 
+- **No control while Home Assistant stops.** During a restart the battery entities go away a few seconds before HA
+  is done, and HBA kept running on them: battery commands into entities that were gone and decision log lines such
+  as "Zero import (empty) → Full stop" and "No plan: No battery data" (seen 14 December). A new sensor
+  `sensor.hba_ha_stopping` holds the time HA started to stop; the control loop, the Planned plan and its decision log
+  skip for at most 60 seconds after it, or until HA has started again. The plan made at the start still runs.
 - **Decision log: "no change" no longer hides a car change in later hours.** Only the running and next hour
   are compared, so a re-plan that added car charging for the night was logged as "no change". The line now
   ends with "now and next hour unchanged", and when the plan's car energy moves by 0.5 kWh or more it adds
