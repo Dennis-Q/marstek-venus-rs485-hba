@@ -3379,6 +3379,78 @@ views:
               - condition: state
                 entity: input_select.hba_dashboard_level
                 state_not: Basic
+            heading: Price outlook
+            heading_style: subtitle
+            icon: mdi:crystal-ball
+          - type: entities
+            visibility:
+              # Dashboard level Advanced and up (user 2026-12-09)
+              - condition: state
+                entity: input_select.hba_dashboard_level
+                state_not: Basic
+            entities:
+              - entity: input_select.hba_price_outlook_mode
+                name: Price outlook
+              - entity: sensor.hba_price_outlook
+                name: A kWh tomorrow is worth about
+          - type: markdown
+            visibility:
+              # Dashboard level Advanced and up (user 2026-12-09)
+              - condition: state
+                entity: input_select.hba_dashboard_level
+                state_not: Basic
+            text_only: true
+            content: >-
+              {%- set po = states.sensor.hba_price_outlook -%}
+              {%- if po is not none and po.attributes.get('check') -%}
+              {%- set c = po.attributes.check -%}
+              {%- set t = po.attributes.get('tonight') or {} -%}
+              {%- set names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] -%}
+              {%- set ns = namespace(l=[]) -%}
+              {%- for v in po.attributes.get('by_weekday') or [] -%}
+                {%- set ns.l = ns.l + [names[loop.index0] ~ ' ' ~ ('€%.3f' | format(v) if v is number else '–')] -%}
+              {%- endfor -%}
+              {%- set tonight = ('fill free room at prices up to €%.3f' | format(t.pays_up_to)) if t.get('fill')
+                  else 'no reason to fill free room' -%}
+              {%- set cheapest = (' (cheapest €%.3f)' | format(t.cheapest)) if t.get('cheapest') is number else '' -%}
+              Per weekday: {{ ns.l | join(', ') }}<br>
+              Tonight: {{ tonight }}{{ cheapest }}.<br>
+              Last {{ c.nights }} nights, 1 kWh a night: {{ c.fills }} fills, {{ c.right }} right, net €{{
+                '%+.2f' | format(c.gain) }}. Updated {{
+                as_timestamp(po.attributes.updated) | timestamp_custom('%d-%m %H:%M') }}.
+              {%- else -%}
+              No outlook yet: set Preview or On (calculated at 00:20, needs 2 weeks of price statistics).
+              {%- endif %}
+          - type: markdown
+            text_only: true
+            visibility:
+              # Same conditions as the full text below (level)
+              - condition: state
+                entity: input_select.hba_dashboard_level
+                state_not: Basic
+              - condition: state
+                entity: input_boolean.hba_dashboard_help
+                state_not: "on"
+            content: >-
+              <font color=grey>_**Price outlook:** guesses what a kWh is worth on the next day from the same weekday of the last 4 weeks. **Preview** only calculates and logs; **On** lets the plan use it. More: tap Help._</font>
+          - type: markdown
+            visibility:
+              # Full text with Help on (user 2026-12-09)
+              - condition: state
+                entity: input_boolean.hba_dashboard_help
+                state: "on"
+              - condition: state
+                entity: input_select.hba_dashboard_level
+                state_not: Basic
+            text_only: true
+            content: >-
+              <font color=grey>_**Price outlook:** the plan only knows today's prices (tomorrow's after about 13:00) and values energy left at the end at the lowest price of its last 12 hours, so it seldom fills free room on a cheap night before a dear day. The outlook guesses what a kWh is worth on the next day from the same weekday of the last 4 weeks. **Preview** only calculates and writes one Logbook line a night (*HBA Price outlook*); **On** lets the plan use it (only when higher, less €0.02). Check the *fills / right / net* line before switching it on: a backtest over a year gave about €10 a year with 5 kWh of free room._</font>
+          - type: heading
+            visibility:
+              # Dashboard level Advanced and up (user 2026-12-09)
+              - condition: state
+                entity: input_select.hba_dashboard_level
+                state_not: Basic
             heading: House use per hour
             heading_style: subtitle
             icon: mdi:home-clock-outline
@@ -5817,6 +5889,20 @@ views:
                   days: 3650
             grid_options:
               columns: full
+          # The tiles open the sensor's running total (the statistic card has no tap action): the history
+          # per day sits here instead (user 2026-12-13)
+          - type: statistics-graph
+            title: Per day, last 30 days
+            entities:
+              - entity: sensor.hba_savings
+                name: Saved
+            stat_types:
+              - change
+            period: day
+            days_to_show: 30
+            chart_type: bar
+            grid_options:
+              columns: full
 
       # Compared with Self-consumption
       - type: grid
@@ -5880,6 +5966,20 @@ views:
                   days: 3650
             grid_options:
               columns: full
+          # The tiles open the sensor's running total (the statistic card has no tap action): the history
+          # per day sits here instead (user 2026-12-13)
+          - type: statistics-graph
+            title: Per day, last 30 days
+            entities:
+              - entity: sensor.hba_savings_vs_self_consumption
+                name: vs Self-consumption
+            stat_types:
+              - change
+            period: day
+            days_to_show: 30
+            chart_type: bar
+            grid_options:
+              columns: full
 
       # Self-consumption alone vs no batteries (the simulated battery): Saved = this + Compared with Self-consumption
       - type: grid
@@ -5940,6 +6040,90 @@ views:
               rolling_window:
                 duration:
                   days: 3650
+            grid_options:
+              columns: full
+          # The tiles open the sensor's running total (the statistic card has no tap action): the history
+          # per day sits here instead (user 2026-12-13)
+          - type: statistics-graph
+            title: Per day, last 30 days
+            entities:
+              - entity: sensor.hba_savings_self_consumption
+                name: Self-consumption alone
+            stat_types:
+              - change
+            period: day
+            days_to_show: 30
+            chart_type: bar
+            grid_options:
+              columns: full
+
+      # Gain on charging a compensated car (EV project, packages/ev/ev_compensation.yaml): HBA plans the
+      # car's charging, so its result belongs on the same page (user 2026-12-13). Hidden without the EV
+      # project's sensor.
+      - type: grid
+        visibility:
+          - condition: state
+            entity: sensor.ev_compensation_gain
+            state_not: unavailable
+        cards:
+          - type: heading
+            heading: Car compensation
+            heading_style: title
+            icon: mdi:car-electric-outline
+          - type: markdown
+            grid_options:
+              columns: full
+            content: >-
+              What charging a compensated car at home gained: the max price you are reimbursed
+              ({{ states('input_number.ev_window_charging_max_price') }} EUR/kWh) minus what each kWh cost
+              (grid and batteries at the buy price, sun at the sell price given up). Not part of Saved above.
+          - type: statistic
+            entity: sensor.ev_compensation_gain
+            name: Today
+            stat_type: change
+            period:
+              calendar:
+                period: day
+            grid_options:
+              columns: 6
+          - type: statistic
+            entity: sensor.ev_compensation_gain
+            name: Last 7 days
+            stat_type: change
+            period:
+              rolling_window:
+                duration:
+                  days: 7
+            grid_options:
+              columns: 6
+          - type: statistic
+            entity: sensor.ev_compensation_gain
+            name: This month
+            stat_type: change
+            period:
+              calendar:
+                period: month
+            grid_options:
+              columns: 6
+          - type: statistic
+            entity: sensor.ev_compensation_gain
+            name: This year
+            stat_type: change
+            period:
+              calendar:
+                period: year
+            grid_options:
+              columns: 6
+          - type: statistics-graph
+            title: Per day, last 30 days
+            entities:
+              - entity: sensor.ev_compensation_gain
+                name: Car compensation
+            stat_types:
+              - change
+            period: day
+            days_to_show: 30
+            chart_type: bar
             grid_options:
               columns: full
 
