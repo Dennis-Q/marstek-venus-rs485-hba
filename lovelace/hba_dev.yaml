@@ -3405,15 +3405,14 @@ views:
               {%- if po is not none and po.attributes.get('check') -%}
               {%- set c = po.attributes.check -%}
               {%- set t = po.attributes.get('tonight') or {} -%}
-              {%- set names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] -%}
-              {%- set ns = namespace(l=[]) -%}
-              {%- for v in po.attributes.get('by_weekday') or [] -%}
-                {%- set ns.l = ns.l + [names[loop.index0] ~ ' ' ~ ('€%.3f' | format(v) if v is number else '–')] -%}
-              {%- endfor -%}
+              {%- set f = po.attributes.get('factor') -%}
+              {%- set nn = po.attributes.get('next_night') -%}
               {%- set tonight = ('fill free room at prices up to €%.3f' | format(t.pays_up_to)) if t.get('fill')
                   else 'no reason to fill free room' -%}
               {%- set cheapest = (' (cheapest €%.3f)' | format(t.cheapest)) if t.get('cheapest') is number else '' -%}
-              Per weekday: {{ ns.l | join(', ') }}<br>
+              {{ ('Next night ≈ %.2f × the price of 23:00 the evening before' | format(f)) if f is number
+                else 'Off from April to September (the sun fills free room then)' }}{{
+                ('; tonight\'s guess for the night after: €%.3f' | format(nn)) if nn is number else '' }}.<br>
               Tonight: {{ tonight }}{{ cheapest }}.<br>
               Last {{ c.nights }} nights, 1 kWh a night: {{ c.fills }} fills, {{ c.right }} right, net €{{
                 '%+.2f' | format(c.gain) }}. Updated {{
@@ -3444,7 +3443,7 @@ views:
                 state_not: Basic
             text_only: true
             content: >-
-              <font color=grey>_**Price outlook:** the plan only knows today's prices (tomorrow's after about 13:00) and values energy left at the end at the lowest price of its last 12 hours, so it seldom fills free room on a cheap night before a dear day. The outlook guesses what a kWh is worth on the next day from the same weekday of the last 4 weeks. **Preview** only calculates and writes one Logbook line a night (*HBA Price outlook*); **On** lets the plan use it (only when higher, less €0.02). Check the *fills / right / net* line before switching it on: a backtest over a year gave about €10 a year with 5 kWh of free room._</font>
+              <font color=grey>_**Price outlook:** the plan only knows today's prices (tomorrow's after about 13:00) and values energy left at the end at the lowest price of its last 12 hours, so it seldom fills free room on a cheap night before a dear day. The outlook guesses the price of the night after the known prices: a factor (learnt from the last 60 days) times the price of their last hour, 23:00. October to March only. **Preview** only calculates and writes one Logbook line a night (*HBA Price outlook*); **On** lets the plan use it (only when higher, less €0.02). Check the *fills / right / net* line before switching it on: a winter backtest gave 90 % right fills and about €2 per kWh of free room per winter._</font>
           - type: heading
             visibility:
               # Dashboard level Advanced and up (user 2026-12-09)

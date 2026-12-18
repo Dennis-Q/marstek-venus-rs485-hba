@@ -38,13 +38,22 @@ Dev: 0.35 -> 0.15-0.21 s without the prediction, 0.46 -> 0.33-0.36 s with it.
 ## Price outlook (2026-12-13, `hba_price_outlook.yaml`)
 
 - Separate function by user request: `input_select.hba_price_outlook_mode` Off (nothing runs) / Preview (calculate
-  + one Logbook line a night) / On (Planned uses it). Planned only reads `sensor.hba_price_outlook` attribute
-  `by_weekday` + `margin` at the end value, and only in On; `summary.end_outlook` shows the value used.
+  + one Logbook line a night) / On (Planned uses it). Planned only reads `sensor.hba_price_outlook` attributes
+  `factor` + `margin` at the end value, and only in On; `summary.end_outlook` shows the value used.
+- **Rule since 2026-12-18 (user idea, replaced the weekday average):** next night's cheapest = factor x price of the
+  horizon's last hour (mean of the slots in it). factor = sum(next night min) / sum(23:00 price) over the 60 days,
+  >= 14 pairs; none April-September (user: summer the sun fills the room). Planned computes it at every plan, so a
+  horizon that moves to tomorrow 23:00 at ~13:00 uses tomorrow's 23:00 price at once. Backtest (prod prices, winter,
+  factor from the 60 days before): 32 fills, 90 % right, ~EUR 2.15 per kWh of room per winter; a fitted line a + bx
+  gave the same. The weekday rule: 3 of 9 right in prod's check (28 nights up to 12-18; lagged the falling level).
+- Dev test 12-18 23:46: factor 0.919, check 28 nights 6 fills 6 right +0.29; On: end value 0.241 -> 0.273 =
+  (0.919 x 0.289 / 0.83 - 0.02) x sqrt(0.83); plan status OK, rows unchanged (dev batteries already fill).
 - Nightly 00:20 (`hba_price_outlook_update`): `recorder.get_statistics` of the price sensor
   (`input_text.hba_strategy_dynamic_frank_sensor_entity_id`), 60 days, types mean + state (Frank is
-  state_class total: only `state`). Per day value = min(night min / eta + wear, avg of 4 dearest 07-24);
-  per weekday the average of the last 4 same weekdays (>= 2). eta / wear from Planned's last summary.
-- End value with the outlook: (value - wear - 0.02) x ed, only when higher than end_b x ed. Margin 0.02 from the
+  state_class total: only `state`). Per day value = min(night min / eta + wear, avg of 4 dearest 07-24), used
+  by the check. eta / wear from Planned's last summary.
+- End value with the outlook: (value - wear - 0.02) x ed, value = predicted night / eta + wear, only when higher
+  than end_b x ed. Margin 0.02 from the
   backtest (58 -> 68 % right). Backtest + numbers: private repo `tests/price_predict/backtest.py`,
   `claude-memory/hba-backlog.md` "2026-12-13 — Price prediction".
 - `check` replays the rule on the last 28 nights with 1 kWh a night (fills / right / net EUR): the success

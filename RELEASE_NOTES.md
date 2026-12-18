@@ -18,11 +18,13 @@ This document covers HBA-specific changes only.
 - **Planned: price outlook** (new file `packages/hba/hba_price_outlook.yaml`, setting *Price outlook* in the Planned
   view, default Off). Planned values energy left after the known prices at the lowest price of its last 12 hours, so
   it seldom fills free battery room on a cheap night before a dear day (Saturday 12 December: 5.8 kWh left empty at
-  €0.26, Monday cost €0.37–0.43). The outlook guesses tomorrow's value from the same weekday of the last 4 weeks.
+  €0.26, Monday cost €0.37–0.43). The outlook guesses the price of the night after the known prices: a factor
+  (learnt from the last 60 days, about 0.92) times the price of their last hour, 23:00. October to March only.
   *Preview* only calculates and writes one Logbook line a night (*HBA Price outlook*) with what it would do and how
   the rule did over the last 28 nights; *On* lets Planned use it (only ever a higher value, less a €0.02 margin).
-  Needs the price sensor's long-term statistics. Backtest over a year of prices: about €10 a year with 5 kWh of free
-  room.
+  Needs the price sensor's long-term statistics. Backtest on winter prices (October–March): 90 % of the fills right,
+  about €2 per kWh of free room per winter. (A first version guessed from the same weekday of the last 4 weeks; it
+  lagged a falling price level and was right on 3 of 9 fills over the 28 nights it checked.)
 - **Preview: a new dashboard with levels and help** (`lovelace/hba_dev.yaml`, URL `/hba-dev/`; not installed by the
   installer). A *Level* badge at the top of every view (Basic / Advanced / Pro / Debug) decides which cards show:
   Basic keeps the everyday settings, Advanced adds the tuning, Pro the diagnostics, Debug the raw data next to the

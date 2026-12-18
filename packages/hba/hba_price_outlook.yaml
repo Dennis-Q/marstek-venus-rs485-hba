@@ -1,7 +1,8 @@
 # hba_price_outlook.yaml
 #
-# Price outlook — what a stored kWh will most likely be worth after the known prices end, from the
-# price history (same weekday, last 4 weeks). A separate function (user 2026-12-13): Off = nothing
+# Price outlook — what a stored kWh will most likely be worth after the known prices end: the night after
+# them costs about a factor x the price of their last hour (23:00), the factor from the price history of the
+# last 60 days. Winter only (October-March). A separate function (user 2026-12-13): Off = nothing
 # runs; Preview = it calculates and logs what it would do, Planned is not touched; On = Planned uses
 # it for the value of the energy left at the end of its horizon (only ever higher, never lower).
 #
@@ -11,21 +12,32 @@
 # room on a cheap night before a dear day. Prod 2026-12-12: the plan charged 12 kWh at 0.256-0.266 and
 # left ~5.8 kWh free; Monday 12-14 turned out 0.37-0.43 (the user filled it by hand with Never plan below).
 # Backtest on a year of prod prices (2025-12-22 .. 2026-12-12, tests/price_predict/backtest.py in the
-# private repo; 5 kWh of room, round trip 82.4 %, wear 0.01): this rule ~EUR 10 a year, 41 nights filled,
-# 13 wrong (cost ~EUR 2.60 of it); the current end value ~EUR 0.34 a year; perfect knowledge ~EUR 17.
+# private repo; 5 kWh of room, round trip 82.4 %, wear 0.01): the first rule (same weekday, last 4 weeks)
+# ~EUR 10 a year, 41 nights filled, 13 wrong (cost ~EUR 2.60 of it); the current end value ~EUR 0.34 a year;
+# perfect knowledge ~EUR 17.
 # Adding wind + sun forecasts made it more reliable (7 wrong) but only ~EUR 1.60 a year better: not built.
+# Rule changed 2026-12-18 (user idea: does the last hour tell the next night?): on prod prices, winter Oct-Mar,
+# the cheapest hour of the next night = ~0.92 x the 23:00 price (correlation 0.96, error 1.4 ct against 2.2-3.2 ct
+# for "same as tonight" and 2.4-3.6 ct for the last 7 nights). As a fill rule with a factor over the 60 days before
+# (1 kWh, margin 0.02): winter 32 fills, 90 % right, ~EUR 2.15 per kWh of room per winter; the weekday rule above,
+# replayed by prod's check on the 28 nights up to 12-18, was right on 3 of 9 fills (it lags a falling price level).
+# Summer: 70 % right without counting the sun (which fills the room for free), so the rule stays off
+# April-September (user 12-18).
 #
 # How: once a night (00:20, when yesterday is complete in the statistics) the hourly price history of
 # the price sensor (input_text.hba_strategy_dynamic_frank_sensor_entity_id, long-term statistics) for
 # the last 60 days. Per day:
 #   night  cheapest price 00:00-06:59
 #   dear   average of the 4 dearest hours 07:00-23:59 (where a stored kWh replaces grid power)
+#   last   the price of 23:00
 #   value  min(night / eta + wear, dear): a kWh for that day costs that without filling the night
-#          before (charged the night itself, or bought in its dear hours)
-# by_weekday = per weekday the average value of the last 4 such days (at least 2 needed).
-# Planned (On) values a kWh left at the end as (by_weekday[day after the horizon] - wear - margin)
-# x discharge efficiency, when that is above its own end value. The margin (0.02) leaves close calls
-# alone: in the backtest it took the share of right nights from 58 to 68 %.
+#          before (charged the night itself, or bought in its dear hours); used by the check only
+# factor = the sum of the nights over the sum of the 23:00 prices the evening before (at least 14 pairs);
+# none April-September, so Planned leaves its own end value alone then.
+# Planned (On) values a kWh left at the end as (factor x price of the horizon's last hour / eta - margin)
+# x discharge efficiency, when that is above its own end value: it computes this itself at every plan, so
+# the horizon moving to the end of tomorrow (~13:00) uses tomorrow's 23:00 price at once. The margin (0.02)
+# leaves close calls alone: in the backtest of 12-13 it took the share of right nights from 58 to 68 %.
 # check = the same rule replayed on the last 28 nights against what the prices did (1 kWh per night):
 # nights it would fill, how many were right, the net gain in EUR. Planned's efficiency and wear are
 # taken from its last plan (sensor.hba_planned_strategy, attribute summary).
@@ -34,13 +46,14 @@
 # input_select:
 #   hba_price_outlook_mode                    Off / Preview / On
 # template:
-#   sensor.hba_price_outlook                  value per weekday, the check, the night's verdict
+#   sensor.hba_price_outlook                  value of a kWh tomorrow, the factor, the check, the night's verdict
 # automation:
 #   hba_price_outlook_update                  the nightly calculation (+ one decision log line)
 #
 # ── Short names ─────────────────────────────────────────────────────────────────
 #   eta, ed   round-trip efficiency, discharge share (square root)    wear   wear cost per kWh
 #   days      date -> [night, dear] (EUR/kWh)                         val    date -> value
+#   last      date -> price of 23:00                                  nn     next night (predicted)
 #   thr       the highest night price at which filling pays tonight (eta x (outlook - wear - margin))
 
 input_select:
@@ -62,11 +75,13 @@ template:
         unique_id: hba_price_outlook
         icon: mdi:crystal-ball
         unit_of_measurement: "EUR/kWh"
-        # The value for tomorrow (the day after the horizon that ends at midnight)
+        # The value of a kWh tomorrow (the day after the horizon that ends at midnight)
         state: "{{ trigger.event.data.tomorrow }}"
         attributes:
-          # 7 values, index = weekday (0 = Monday); none = too little history for that day
-          by_weekday: "{{ trigger.event.data.by_weekday }}"
+          # Next night's cheapest hour / the 23:00 price before it (60 days); none April-September
+          factor: "{{ trigger.event.data.factor }}"
+          # Tomorrow night's cheapest hour as predicted at 00:20 (factor x today's 23:00 price)
+          next_night: "{{ trigger.event.data.next_night }}"
           margin: "{{ trigger.event.data.margin }}"
           days_used: "{{ trigger.event.data.days_used }}"
           check: "{{ trigger.event.data.check }}"
@@ -144,45 +159,46 @@ automation:
                 {%- set ns.h = dict(ns.h, **{d: ns.h.get(d, []) + [[t.hour, p]]}) -%}
               {%- endif -%}
             {%- endfor -%}
-            {#- Per complete day (22+ hours): night, dear and value -#}
-            {%- set nv = namespace(val={}, night={}) -%}
+            {#- Per complete day (22+ hours): night, dear, value and the 23:00 price -#}
+            {%- set nv = namespace(val={}, night={}, last={}) -%}
             {%- for d, hp in ns.h.items() if hp | length >= 22 -%}
               {%- set n = hp | selectattr('0', 'lt', 7) | map(attribute='1') | list -%}
               {%- set u = (hp | selectattr('0', 'ge', 7) | map(attribute='1') | sort(reverse=true) | list)[:4] -%}
+              {%- set l = hp | selectattr('0', 'eq', 23) | map(attribute='1') | list -%}
               {%- if n | length > 0 and u | length == 4 -%}
                 {%- set v = [n | min / eta + wear, u | sum / 4] | min -%}
                 {%- set nv.val = dict(nv.val, **{d: v}) -%}
                 {%- set nv.night = dict(nv.night, **{d: n | min}) -%}
               {%- endif -%}
+              {%- if l | length > 0 -%}
+                {%- set nv.last = dict(nv.last, **{d: l | first}) -%}
+              {%- endif -%}
             {%- endfor -%}
-            {#- The outlook for a date: the average value of the last 4 same weekdays before it -#}
-            {%- macro outlook(day, val) -%}
-              {%- set l = namespace(v=[]) -%}
-              {%- for k in range(1, 5) -%}
-                {%- set x = (day - timedelta(days=7 * k)).strftime('%Y-%m-%d') -%}
-                {%- if x in val -%}
-                  {%- set l.v = l.v + [val[x]] -%}
-                {%- endif -%}
-              {%- endfor -%}
-              {{ ((l.v | sum / l.v | length) | round(4)) if l.v | length >= 2 else '' }}
-            {%- endmacro -%}
+            {#- The factor: next night's cheapest hour over the 23:00 price the evening before (sums, so
+                one odd night weighs by its price; backtest 12-18: same result as a fitted line) -#}
+            {%- set fx = namespace(n=0, x=0, y=0) -%}
+            {%- for d, p in nv.last.items() -%}
+              {%- set d1 = (strptime(d, '%Y-%m-%d') + timedelta(days=1)).strftime('%Y-%m-%d') -%}
+              {%- if d1 in nv.night and p > 0 -%}
+                {%- set fx.n = fx.n + 1 -%}
+                {%- set fx.x = fx.x + p -%}
+                {%- set fx.y = fx.y + nv.night[d1] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {%- set f_all = (fx.y / fx.x) if fx.n >= 14 and fx.x > 0 else none -%}
+            {#- Winter only (user 2026-12-18): in summer the sun fills free room for free -#}
+            {%- set factor = f_all if now().month in [10, 11, 12, 1, 2, 3] else none -%}
             {%- set today = now().replace(hour=0, minute=0, second=0, microsecond=0) -%}
-            {%- set wk = namespace(l=[none] * 7) -%}
-            {%- for k in range(1, 8) -%}
-              {%- set day = today + timedelta(days=k) -%}
-              {%- set o = outlook(day, nv.val) -%}
-              {%- set wk.l = wk.l[:day.weekday()] + [o | float if o != '' else none] + wk.l[day.weekday() + 1:] -%}
-            {%- endfor -%}
-            {#- The check: the last 28 nights replayed, 1 kWh per night -#}
+            {#- The check: the last 28 nights replayed, 1 kWh per night (with today's factor) -#}
             {%- set ck = namespace(n=0, fills=0, right=0, gain=0) -%}
             {%- for k in range(1, 29) -%}
-              {%- set d = today - timedelta(days=k + 1) -%}
-              {%- set d1 = (d + timedelta(days=1)).strftime('%Y-%m-%d') -%}
-              {%- set o = outlook(d + timedelta(days=1), nv.val) -%}
-              {%- if d.strftime('%Y-%m-%d') in nv.night and d1 in nv.val and o != '' -%}
-                {%- set cost = nv.night[d.strftime('%Y-%m-%d')] / eta + wear -%}
+              {%- set d = (today - timedelta(days=k + 1)).strftime('%Y-%m-%d') -%}
+              {%- set d1 = (today - timedelta(days=k)).strftime('%Y-%m-%d') -%}
+              {%- if f_all is number and d in nv.night and d in nv.last and d1 in nv.val -%}
+                {%- set o = f_all * nv.last[d] / eta + wear -%}
+                {%- set cost = nv.night[d] / eta + wear -%}
                 {%- set ck.n = ck.n + 1 -%}
-                {%- if o | float - cost > margin -%}
+                {%- if o - cost > margin -%}
                   {%- set g = nv.val[d1] - cost -%}
                   {%- set ck.fills = ck.fills + 1 -%}
                   {%- set ck.right = ck.right + (1 if g > 0 else 0) -%}
@@ -195,18 +211,26 @@ automation:
             {%- set marks = (raw | from_json) if raw is string and (raw | trim)[:1] == '['
                 else (raw if raw is sequence else []) -%}
             {%- set ts0 = as_timestamp(now()) -%}
-            {%- set tn = namespace(p=[]) -%}
+            {%- set tn = namespace(p=[], l=[]) -%}
             {%- for m in marks if m is mapping and 'start' in m -%}
               {%- set t = as_timestamp(m.start, 0) -%}
               {%- if t >= ts0 - 3600 and t < as_timestamp(today + timedelta(hours=7)) -%}
                 {%- set tn.p = tn.p + [(m.price | float(0)) / 100] -%}
               {%- endif -%}
+              {#- Today's last hour, 23:00 (one or four marks) -#}
+              {%- if t >= as_timestamp(today + timedelta(hours=23)) and t < as_timestamp(today + timedelta(days=1)) -%}
+                {%- set tn.l = tn.l + [(m.price | float(0)) / 100] -%}
+              {%- endif -%}
             {%- endfor -%}
-            {%- set tom = wk.l[(today + timedelta(days=1)).weekday()] -%}
+            {%- set nn = (factor * tn.l | sum / tn.l | length) if factor is number and tn.l | length > 0 else none -%}
+            {%- set tom = (nn / eta + wear) if nn is number else none -%}
             {%- set thr = (eta * (tom - wear - margin)) if tom is number else none -%}
             {#- Planned's own end value (end_buy x discharge share), without the outlook -#}
             {%- set own_end = sm.get('end_buy', 0) | float(0) * eta ** 0.5 -%}
-            {{ {'by_weekday': wk.l, 'margin': margin, 'days_used': nv.val | length,
+            {{ {'factor': factor | round(3) if factor is number else none,
+                'next_night': nn | round(3) if nn is number else none,
+                'margin': margin,
+                'days_used': nv.val | length,
                 'tomorrow': tom | round(3) if tom is number else none,
                 'check': {'nights': ck.n, 'fills': ck.fills, 'right': ck.right, 'gain': ck.gain | round(3)},
                 'tonight': {'cheapest': (tn.p | min) | round(3) if tn.p | length > 0 else none,
@@ -223,7 +247,8 @@ automation:
       - event: hba_price_outlook
         event_data:
           tomorrow: "{{ res.tomorrow }}"
-          by_weekday: "{{ res.by_weekday }}"
+          factor: "{{ res.factor }}"
+          next_night: "{{ res.next_night }}"
           margin: "{{ res.margin }}"
           days_used: "{{ res.days_used }}"
           check: "{{ res.check }}"
@@ -243,7 +268,8 @@ automation:
                 {%- set pv = states('input_select.hba_price_outlook_mode') == 'Preview' -%}
                 {%- set day = (now() + timedelta(days=1)).strftime('%A') -%}
                 {{ 'Preview: a' if pv else 'A' }} kWh for tomorrow ({{ day }}) is worth about €{{
-                  '%.3f' | format(res.tomorrow) }} (the last 4 {{ day }}s); {{
+                  '%.3f' | format(res.tomorrow) }} (the night to {{ day }} at about €{{
+                  '%.3f' | format(res.next_night) }}, {{ res.factor }} x tonight's 23:00 price); {{
                   ('Planned would fill free room tonight at prices up to €' if pv
                    else 'Planned fills free room tonight at prices up to €') ~ ('%.3f' | format(t.pays_up_to))
                   ~ ' (cheapest tonight €' ~ ('%.3f' | format(t.cheapest)) ~ ').'
