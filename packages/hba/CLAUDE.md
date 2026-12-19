@@ -35,28 +35,13 @@ to car offered, cold cells with prediction, with and without car), inputs re-set
 batteries overwrite test states on their poll); old vs new identical within 1e-9 in plan and summary.
 Dev: 0.35 -> 0.15-0.21 s without the prediction, 0.46 -> 0.33-0.36 s with it.
 
-## Price outlook (2026-12-13, `hba_price_outlook.yaml`)
+## Price outlook — dropped 2026-12-19 (do not rebuild without new evidence)
 
-- Separate function by user request: `input_select.hba_price_outlook_mode` Off (nothing runs) / Preview (calculate
-  + one Logbook line a night) / On (Planned uses it). Planned only reads `sensor.hba_price_outlook` attributes
-  `factor` + `margin` at the end value, and only in On; `summary.end_outlook` shows the value used.
-- **Rule since 2026-12-18 (user idea, replaced the weekday average):** next night's cheapest = factor x price of the
-  horizon's last hour (mean of the slots in it). factor = sum(next night min) / sum(23:00 price) over the 60 days,
-  >= 14 pairs; none April-September (user: summer the sun fills the room). Planned computes it at every plan, so a
-  horizon that moves to tomorrow 23:00 at ~13:00 uses tomorrow's 23:00 price at once. Backtest (prod prices, winter,
-  factor from the 60 days before): 32 fills, 90 % right, ~EUR 2.15 per kWh of room per winter; a fitted line a + bx
-  gave the same. The weekday rule: 3 of 9 right in prod's check (28 nights up to 12-18; lagged the falling level).
-- Dev test 12-18 23:46: factor 0.919, check 28 nights 6 fills 6 right +0.29; On: end value 0.241 -> 0.273 =
-  (0.919 x 0.289 / 0.83 - 0.02) x sqrt(0.83); plan status OK, rows unchanged (dev batteries already fill).
-- Nightly 00:20 (`hba_price_outlook_update`): `recorder.get_statistics` of the price sensor
-  (`input_text.hba_strategy_dynamic_frank_sensor_entity_id`), 60 days, types mean + state (Frank is
-  state_class total: only `state`). Per day value = min(night min / eta + wear, avg of 4 dearest 07-24), used
-  by the check. eta / wear from Planned's last summary.
-- End value with the outlook: (value - wear - 0.02) x ed, value = predicted night / eta + wear, only when higher
-  than end_b x ed. Margin 0.02 from the
-  backtest (58 -> 68 % right). Backtest + numbers: private repo `tests/price_predict/backtest.py`,
-  `claude-memory/hba-backlog.md` "2026-12-13 — Price prediction".
-- `check` replays the rule on the last 28 nights with 1 kWh a night (fills / right / net EUR): the success
-  criterion before switching On on prod (>= 65 % right and net > 0 after 4 weeks of Preview).
-- Dev test 12-13: 60 days used, Monday 0.407 (real Mon 0.37-0.43); On: end value 0.286 -> 0.358 = (0.413 - 0.02)
-  x sqrt(0.83); plan rows unchanged on dev (batteries already full and selling Monday).
+- Was: `hba_price_outlook.yaml` (dev only 12-13 .. 12-19), a guess of the value of energy left after the known prices
+  (first the same weekday of the last 4 weeks, then factor ~0.92 x the last hour's price) for Planned's end value.
+- Why dropped (user 2026-12-19): a season simulation on prod prices (private repo `tests/price_predict/season_sim.py`:
+  Planned-like plan at 13:00 to the end of tomorrow, selling included) gave +EUR 0.23 a winter with the outlook and
+  +EUR 2.80 even with perfect knowledge of all prices. Planned already fills the battery for the next day's peak /
+  sell almost every night; free room on a cheap night only happens before a flat day. The 1-kWh backtests that
+  suggested ~EUR 2 per kWh of free room assumed free room every night. The installer removes the file
+  (OBSOLETE_FILES).

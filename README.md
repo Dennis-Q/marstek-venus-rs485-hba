@@ -288,7 +288,6 @@ no manual helper editing required.
 | `hba_strategy_*.yaml` (7 files) | Individual strategy scripts (incl. `hba_strategy_planned.yaml`: the Planned strategy and the house-load profile) | No |
 | `hba_notifications.yaml` | All notifications (each with a dashboard banner and a "resolved" message) | No |
 | `hba_savings.yaml` | Savings sensors (what the batteries saved, in EUR) | No |
-| `hba_price_outlook.yaml` | Price outlook for Planned (value of a kWh after the known prices, from the last hour's price) | No |
 | `hba_presence.yaml` | Labs: presence per floor (off by default) | No |
 | `hba_hbc_coexistence.yaml` | HBC coexistence controls | No — skip on clean install without HBC |
 
@@ -559,19 +558,6 @@ charge at night → sell tomorrow morning".
 - **Power limit log** (any strategy): a line *HBA Limits* when the batteries start or stop running at the
   main fuse, car first, Balance or BMS limit (the Overview's "limited" line), with what they can do and,
   with Planned in a Charge / Sell / Car hour, the power the plan counted on.
-- **Price outlook** (`packages/hba/hba_price_outlook.yaml`, setting *Price outlook*: Off / Preview / On, default
-  Off): the plan only knows today's prices (and tomorrow's after about 13:00) and values energy left at the end at
-  the lowest price of its last 12 hours, so it seldom fills free battery room on a cheap night before a dear day.
-  The outlook guesses the cheapest price of the night after the known prices: a factor times the price of their
-  last hour (23:00), the factor learnt from the last 60 days (on one year of Dutch prices ~0.92; winter backtest:
-  90 % right fills). A kWh left at the end is then worth that ÷ efficiency + wear. October to March only: in summer
-  the sun fills free room for free. **On:** Planned uses that value, less wear and a margin of €0.02, for energy
-  left at the end, only when it is higher than its own value. **Preview:** it only calculates and writes one Logbook line
-  a night (*HBA Price outlook*: what a kWh tomorrow is worth, whether Planned would fill free room tonight and up
-  to which price, and how the rule did over the last 28 nights). It needs the price sensor's long-term statistics
-  (at least 2 weeks); without them nothing changes. Backtest over a year of Dutch prices: with 5 kWh of free room
-  about €10 a year, 41 nights filled of which 13 wrongly (costing about €2.60 of it); most gain from the night
-  before a Monday, Tuesday or Thursday, little in December and January.
 - Settings: wear cost per kWh (default 0; counts on Sell / Charge cycles, not against covering the house), a reserve for unexpected loads, a separate sell-price
   sensor + deduction, a minimum advantage of selling (only sell from the battery when it beats keeping
   the energy by at least this much per kWh), and switches to leave out grid charging, Sell or Zero import.

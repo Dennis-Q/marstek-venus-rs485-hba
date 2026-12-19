@@ -221,7 +221,6 @@ CORE_FILES=(
     packages/hba/hba_notifications.yaml
     packages/hba/hba_presence.yaml
     packages/hba/hba_savings.yaml
-    packages/hba/hba_price_outlook.yaml
     lovelace/battery_assistant.yaml
 )
 
@@ -382,10 +381,13 @@ fi
 # of that name) would define sensor.hba_energy_prices_data a second time.
 # hba_labs_presence.yaml was renamed to hba_presence.yaml in r28 (entity IDs without "labs", user 2026-11-25);
 # both files loaded together would define the presence helpers twice.
+# hba_price_outlook.yaml was on dev builds only (2026-12-13 .. 12-19) and was dropped: a season simulation on
+# prod prices gave it ~EUR 0-4 a winter (user 2026-12-19). Left behind it would keep running every night.
 
 OBSOLETE_FILES=(
     packages/hba/hba_strategy_dynamic_v2.yaml
     packages/hba/hba_labs_presence.yaml
+    packages/hba/hba_price_outlook.yaml
 )
 
 for f in "${OBSOLETE_FILES[@]}"; do

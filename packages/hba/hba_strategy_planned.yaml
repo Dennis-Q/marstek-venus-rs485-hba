@@ -24,9 +24,7 @@
 # charging and discharging. Stored energy never goes below the reserve. Energy left at the end
 # of the horizon is valued at the lowest buy price of its last 12 h x discharge efficiency (what
 # it will most likely save: the night after), so the plan neither empties the battery just
-# because the price data ends nor hoards it for an imagined expensive hour. With the price outlook
-# On (hba_price_outlook.yaml) a guess of the next night's price (factor x the last hour's price) is used
-# instead when it is higher.
+# because the price data ends nor hoards it for an imagined expensive hour.
 # Backward pass: value per energy level (21 levels by default, linear interpolation between them,
 # so small hourly flows are not rounded away). Forward pass: from the real stored energy, the best
 # strategy per slot -> sensor.hba_planned_strategy attribute 'plan'. Measured 0.13 s for 48
@@ -529,8 +527,6 @@ template:
           - input_number.hba_strategy_planned_car_leftover
           - input_datetime.hba_strategy_planned_car_latest_plugin
           - sensor.hba_house_load_profile
-          - input_select.hba_price_outlook_mode
-          - sensor.hba_price_outlook
         id: settings
       - trigger: state
         entity_id: sensor.ev_car_info
@@ -1697,23 +1693,6 @@ template:
                   {%- set last_ts = (slots | last).ts -%}
                   {%- set end_b = slots | selectattr('ts', 'ge', last_ts - 12 * 3600) | map(attribute='b') | min -%}
                   {%- set endv = end_b * ed -%}
-                  {#- Price outlook On (hba_price_outlook.yaml, user 2026-12-13): what a kWh is most likely
-                      worth after the horizon, less wear and the outlook's margin, when that is more. Only
-                      ever higher: on a cheap night before a dear day the plan then fills free room it left
-                      empty before (prod 2026-12-12). Since 2026-12-18 the night after the horizon is
-                      predicted as the outlook's factor x the price of the horizon's last hour (winter on prod
-                      prices: error 1.4 ct, the weekday average of before lagged a falling price level); a
-                      kWh left then saves that / eta + wear. The factor is none April-September. -#}
-                  {%- set po_f = state_attr('sensor.hba_price_outlook', 'factor') -%}
-                  {%- set po_p = slots | selectattr('ts', 'ge', last_ts + step - 3600) | map(attribute='b') | list -%}
-                  {%- set po_v = (po_f * (po_p | sum / po_p | length) / eta + wear)
-                      if po_f is number and po_p | length > 0 else none -%}
-                  {%- set po_endv = ((po_v - wear - state_attr('sensor.hba_price_outlook', 'margin') | float(0.02))
-                      * ed) if po_v is number else none -%}
-                  {%- set end_outlook = po_endv
-                      if is_state('input_select.hba_price_outlook_mode', 'On') and po_endv is number
-                      and po_endv > endv else none -%}
-                  {%- set endv = end_outlook if end_outlook is number else endv -%}
                   {#- ── Backward pass: value of each energy level per slot ── -#}
                   {%- set ns = namespace(V=[], Vs=[]) -%}
                   {%- for k in range(K) -%}
@@ -2262,7 +2241,6 @@ template:
                                             if prof | length == 24 else 0,
                       'reserve': rmin | round(1), 'margin': (margin * 100) | round(0) | int, 'wear': wear,
                       'end_value': endv | round(3), 'end_buy': end_b | round(3),
-                      'end_outlook': end_outlook | round(3) if end_outlook is number else none,
                       'plan_cost': plan_total | round(2), 'sc_cost': sc_total | round(2),
                       'gain': (sc_total - plan_total) | round(2),
                       'until': (slots | last).ts + step,
