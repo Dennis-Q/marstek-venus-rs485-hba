@@ -37,7 +37,11 @@ Dev: 0.35 -> 0.15-0.21 s without the prediction, 0.46 -> 0.33-0.36 s with it.
 
 ## Predict the next night's price (2026-12-24)
 
-- `input_boolean.hba_strategy_planned_predict_night`: end value = 0.92 x the 23:00 price / eta x ed, October-March, only
+- **Per kWh since 2026-12-24 evening** (`ev.l`, one value per energy level): day after = last known day's prices x
+  house profile, dearest hours first, capped at end_p / eta, floor end_b; linear at end_b without a prediction. Why:
+  one value for all (0.329) was above every Friday price, so prod kept everything and topped up at 04:00. Not with
+  `no_house`. Sun of the day after is not counted. Simulation: private repo `tests/price_predict/season_tiered.py`.
+- `input_boolean.hba_strategy_planned_predict_night`: refill price = 0.92 x the 23:00 price / eta, October-March, only
   when higher than the lowest buy price of the last 12 h, only when the horizon ends with 23:00. No margin (a 0.02
   margin lowered the gain in all four simulated cases). No package, no nightly job, no fitted factor.
 - New evidence against the 12-19 decision below: EUR 1.6-2.8 a winter (charge power 7.2 / 2.5 kW), 3.1-5.9 with sell

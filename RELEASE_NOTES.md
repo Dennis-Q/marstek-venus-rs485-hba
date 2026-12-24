@@ -25,8 +25,9 @@ This document covers HBA-specific changes only.
   the main dashboard.
 - **Planned: predict the next night's price** (Prices, off by default, October to March). After a cheap night the plan
   could use the stored energy the next morning, because it did not know yet that the day after would be dearer. On =
-  it expects the night after the known prices to cost about 0.92 × the last 23:00 price and keeps the energy when that
-  is worth more. A dearer hour today still uses or sells it. The Planned view shows the expected price under the plan,
+  it expects the night after the known prices to cost about 0.92 × the last 23:00 price, and the day after to look like
+  the last known day. It keeps energy only as far as that day's dearest hours are worth more, and never counts a kWh
+  for more than charging it again. A dearer hour today still uses or sells it. The Planned view shows the expected price under the plan,
   compared with the night before it, also with the setting off.
 - **Planned: Never Self-consumption** (Strategies the plan may use, off by default), next to Never Zero import. Both
   on = the battery is not used for the house: only Charge, Charge PV, Sell, battery to car and Full stop

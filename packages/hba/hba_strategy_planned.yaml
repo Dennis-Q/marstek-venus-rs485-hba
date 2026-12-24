@@ -108,7 +108,8 @@
 #   V, ns.Vs   value table: expected cost from a slot on, per energy level (ns.Vs[t] = at the
 #              start of slot t). slope = what a stored kWh is worth there.
 #   wear   wear cost per kWh discharged     msp    minimum profit per kWh sold (not a real cost)
-#   endv   value of a kWh left at the end   eps, tie   tiny tie-breakers between equal options
+#   ev.l   value of the energy left at the end, per level    eps, tie   tiny tie-breakers
+#   ev.h   dear hours of the assumed next day: b = value per kWh, k = house use
 #   end_p  predicted cheapest price of the night after the known prices (none = off / not higher)
 #   hs     no house strategy allowed (no_house): buy - sell price, taken off house use a Sell covers
 #   late, pen   waiting cost of grid charging per kWh per hour / in this slot (not a real cost)
@@ -1706,23 +1707,53 @@ template:
                   {%- set end_b = slots | selectattr('ts', 'ge', last_ts - 12 * 3600) | map(attribute='b') | min -%}
                   {#- Predicted next night (setting, October-March): its cheapest hour costs about 0.92 x the
                       price of 23:00 before it (prod prices, 179 winter nights: error 1.4 ct; "more than 2 ct
-                      dearer than tonight" was right 36 of 37 times). A kWh kept saves charging it then, so it is
-                      worth that price / round-trip efficiency. Only ever higher than the value above. Why: prod
-                      2026-12-24 planned to use 4.5 kWh for the house at 0.256-0.281 after a night at 0.143, with
-                      0.29 at 23:00. Back in this small form after hba_price_outlook.yaml was dropped on 12-19
-                      (user 2026-12-24): about EUR 1.5-3 a winter, about double without net metering. Summer:
-                      the sun fills the battery, so not then. -#}
+                      dearer than tonight" was right 36 of 37 times). Why: prod 2026-12-24 planned to use 4.5 kWh
+                      for the house at 0.256-0.281 after a night at 0.143, with 0.29 at 23:00. Summer: the sun
+                      fills the battery, so not then. Not with both house strategies off (no_house): what a kept
+                      kWh is worth below comes from the house use it covers. -#}
                   {%- set p23 = slots | selectattr('ts', 'ge', last_ts + step - 3600) | map(attribute='b') | list -%}
                   {%- set end_p = 0.92 * (p23 | sum) / (p23 | length)
                       if is_state('input_boolean.hba_strategy_planned_predict_night', 'on')
+                         and not no_house
                          and last_ts | timestamp_custom('%H') == '23'
                          and last_ts | timestamp_custom('%m') | int in [10, 11, 12, 1, 2, 3] else none -%}
                   {%- set end_p = end_p if end_p is not none and end_p / eta > end_b else none -%}
-                  {%- set endv = (end_p / eta if end_p is not none else end_b) * ed -%}
+                  {#- ev.l = value of the energy left at the end, per energy level. Without a prediction every kWh
+                      counts at end_b. With it, kWh by kWh: the day after is assumed to cost per hour what the last
+                      known day costs, so the first kept kWh covers its dearest hour, the next ones the hours after
+                      that. Never more than charging it again that night (end_p / eta), never less than end_b.
+                      Why not one value for all (user 2026-12-24): end_p / eta was 0.329 against at most 0.316 on
+                      Friday 12-25, so the plan topped up at 04:00 and kept everything all Friday. 182 winter
+                      days simulated: EUR 1.3-2.9 a winter, 3.9-6.4 with sell 0.14 below buy (one value: 1.6-2.8,
+                      3.1-5.9), worst miss 0.11 instead of 0.32. -#}
+                  {%- set ev = namespace(l=[], h=[]) -%}
+                  {%- if end_p is not none -%}
+                    {%- for m in marks if m is mapping -%}
+                      {%- set ts = as_timestamp(m.start, 0) | int -%}
+                      {%- set b = (m.price | float(0)) / 100 -%}
+                      {%- if last_ts + step - 86400 <= ts <= last_ts and b > end_b -%}
+                        {%- set w = prof[ts | timestamp_custom('%H') | int] if prof | length == 24 else none -%}
+                        {%- set ev.h = ev.h + [{'b': [b, end_p / eta] | min,
+                                                'k': (w / 1000 if w is number else load_kw) * step / 3600}] -%}
+                      {%- endif -%}
+                    {%- endfor -%}
+                    {%- set ev.h = ev.h | sort(attribute='b', reverse=true) -%}
+                  {%- endif -%}
+                  {%- for k in range(K) -%}
+                    {#- x = kWh this level can still give the house; energy below the reserve never leaves -#}
+                    {%- set x = ([k * dE - rmin, 0] | max) * ed -%}
+                    {%- set tv = namespace(x=x, v=0) -%}
+                    {%- for e in ev.h if tv.x > 0 -%}
+                      {%- set q = [tv.x, e.k] | min -%}
+                      {%- set tv.v = tv.v + q * e.b -%}
+                      {%- set tv.x = tv.x - q -%}
+                    {%- endfor -%}
+                    {%- set ev.l = ev.l + [tv.v + (tv.x + k * dE * ed - x) * end_b] -%}
+                  {%- endfor -%}
                   {#- ── Backward pass: value of each energy level per slot ── -#}
                   {%- set ns = namespace(V=[], Vs=[]) -%}
                   {%- for k in range(K) -%}
-                    {%- set ns.V = ns.V + [-(k * dE) * endv] -%}
+                    {%- set ns.V = ns.V + [-ev.l[k]] -%}
                   {%- endfor -%}
                   {%- set ns.Vs = [ns.V] -%}
                   {%- for t in range(N - 1, -1, -1) -%}
@@ -2252,8 +2283,11 @@ template:
                         + wear * dis -%}
                     {%- set sc.E = [[sc.E + ch * ec - dis / ed, 0] | max, emax] | min -%}
                   {%- endfor -%}
-                  {%- set plan_total = fw.cost - fw.E * endv -%}
-                  {%- set sc_total = sc.cost - sc.E * endv -%}
+                  {#- minus the value of what is left, read from ev.l between two levels -#}
+                  {%- set i_f = [(fw.E / dE) | int, K - 2] | min -%}
+                  {%- set plan_total = fw.cost - ev.l[i_f] - (fw.E / dE - i_f) * (ev.l[i_f + 1] - ev.l[i_f]) -%}
+                  {%- set i_s = [(sc.E / dE) | int, K - 2] | min -%}
+                  {%- set sc_total = sc.cost - ev.l[i_s] - (sc.E / dE - i_s) * (ev.l[i_s + 1] - ev.l[i_s]) -%}
                   {#- Predicted cell temperature: the warmest cell expected at the start of each slot (tp) and
                       the max charge power of all batteries there (kw, the slot's ceiling included), at the
                       stored energy this plan has at that start (Insights, Cold batteries per hour) -#}
@@ -2277,8 +2311,10 @@ template:
                       'house_profile_days': state_attr('sensor.hba_house_load_profile', 'days_used')
                                             if prof | length == 24 else 0,
                       'reserve': rmin | round(1), 'margin': (margin * 100) | round(0) | int, 'wear': wear,
-                      'end_value': endv | round(3), 'end_buy': end_b | round(3),
+                      'end_value': (ev.l[K - 1] / emax) | round(3), 'end_buy': end_b | round(3),
                       'end_night': end_p | round(3) if end_p is not none else none,
+                      'end_first': (ev.h | first).b | round(3) if ev.h | length > 0 else none,
+                      'end_last': ((ev.l[K - 1] - ev.l[K - 2]) / dE / ed) | round(3) if ev.h | length > 0 else none,
                       'plan_cost': plan_total | round(2), 'sc_cost': sc_total | round(2),
                       'gain': (sc_total - plan_total) | round(2),
                       'until': (slots | last).ts + step,

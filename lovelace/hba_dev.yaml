@@ -3120,7 +3120,7 @@ views:
 
               </small></small>
           # What the night after the known prices is expected to cost (user 2026-12-24: shown nowhere but in one
-          # Insights line). Same rule as Planned's end value: 0.92 x the price of 23:00, October-March; also with
+          # Insights line). Same price as in Planned (end_p): 0.92 x the price of 23:00, October-March; also with
           # the setting off, to judge it first. Empty = card hidden.
           - type: markdown
             content: >-
@@ -3133,7 +3133,6 @@ views:
                   and last | timestamp_custom('%m') | int in [10, 11, 12, 1, 2, 3] -%}
                 {%- set p23 = plan | selectattr('ts', 'gt', last - 3600) | map(attribute='b') | list -%}
                 {%- set exp = 0.92 * (p23 | sum) / (p23 | length) -%}
-                {%- set worth = exp / ((state_attr(E, 'efficiency') | float(83)) / 100) -%}
                 {#- The night before it: cheapest price from 00:00 to 07:00 of the last known day -#}
                 {%- set d0 = as_timestamp(as_local(as_datetime(last)).replace(hour=0, minute=0, second=0)) -%}
                 {%- set night = rows | selectattr('ts', 'ge', d0) | selectattr('ts', 'lt', d0 + 7 * 3600)
@@ -3149,7 +3148,13 @@ views:
                 {%- if not is_state('input_boolean.hba_strategy_planned_predict_night', 'on') -%}
                   Not used by the plan: *Predict the next night's price* (Prices) is off.
                 {%- elif sm.get('end_night') is not none -%}
-                  Used by the plan: a kWh that is kept counts as €{{ '%.3f' | format(worth) }} (this price ÷ efficiency).
+                  {{- 'Used by the plan. Energy it keeps for ' ~ (last + 7200) | timestamp_custom('%A')
+                      ~ ' counts as €' ~ '%.3f' | format(sm.get('end_first') or sm.end_night)
+                      ~ ' for the first kWh, down to €' ~ '%.3f' | format(sm.get('end_last') or sm.end_night)
+                      ~ ' for the last one of a full battery; an hour that pays more uses or sells it.' -}}
+                {%- elif is_state('input_boolean.hba_strategy_planned_skip_self_consumption', 'on')
+                    and is_state('input_boolean.hba_strategy_planned_skip_zero_import', 'on') -%}
+                  Not used by the plan: *Never Self-consumption* and *Never Zero import* are both on.
                 {%- else -%}
                   Not used by the plan: the lowest price of the last 12 known hours already counts for more.
                 {%- endif -%}
@@ -3320,10 +3325,67 @@ views:
               the house until the next recharge, or a later sale) by at least this much per kWh — the
               number to compare with is **Better by per kWh** in Insights, not the profit in the plan table
               (that one is against what the energy cost). E.g. €0.03 turns close calls into Self-consumption
-              / Zero import. 0 = purely financial. **Predict the next night's price:** the plan only knows
-              prices up to midnight (today's, or tomorrow's from about 13:00). On = it expects the night after
-              to cost about 0.92 × the last known 23:00 price, and keeps energy when that is worth more than
-              using it now. October to March only; made for an all-in hourly price._</font>
+              / Zero import. 0 = purely financial._</font>
+          # What "Predict the next night's price" does (user 2026-12-24: explain it clearly)
+          - type: markdown
+            text_only: true
+            visibility:
+              - condition: state
+                entity: input_select.hba_dashboard_level
+                state_not: Basic
+              - condition: state
+                entity: input_boolean.hba_dashboard_help
+                state_not: "on"
+            content: >-
+              <font color=grey>_**Predict the next night's price** = keep part of the energy when the day after the
+              known prices is expected to need it more. Corrected as soon as the real prices arrive. More: tap
+              Help._</font>
+          - type: markdown
+            text_only: true
+            visibility:
+              - condition: state
+                entity: input_boolean.hba_dashboard_help
+                state: "on"
+              - condition: state
+                entity: input_select.hba_dashboard_level
+                state_not: Basic
+            content: >-
+              **Predict the next night's price (winter)** — decides how much energy to keep for the day after the
+              known prices.
+
+
+              **Why:** the plan only knows prices up to midnight (today's, or also tomorrow's from about 13:00).
+              Without this setting it can't see that the day after may be dearer. After a cheap night it can then use
+              energy in the morning that would save more a day later.
+
+
+              **How it works, when on:**
+
+              1. **The next night:** it expects the cheapest hour of the first unknown night to cost about 0.92 × the
+              last known 23:00 price.
+
+              2. **The day after that night:** it assumes every hour costs the same as on the last known day.
+
+              3. **What keeping is worth:** the first kWh it keeps would cover the dearest hour of that day, the next
+              one the hour after that in price, and so on. So each extra kWh is worth a little less. None counts for
+              more than charging it again that night would cost (the expected price ÷ efficiency).
+
+
+              **What you notice:** energy is kept only as far as it is worth more later. An hour that pays more than
+              that still uses or sells it. The plan can also charge a bit more when an hour is cheap enough for the day
+              after. **Example:** expected night €0.270 at 82 % efficiency = €0.329 to charge again; dearest hour
+              €0.316. The first kept kWh then counts as €0.316 and the later ones as less, so part of the energy is kept
+              and the rest is used in the dearest hours.
+
+
+              **When it is wrong:** the day after can turn out cheaper; then some energy was kept for nothing. The plan
+              is made again as soon as the real prices arrive, so it never keeps energy on an old guess. Simulated over
+              a winter it gained about €1.30–3, about double without net metering; the worst single miss was about €0.10.
+
+
+              **Only active** from October to March (in summer the sun fills the batteries), and not while *Never
+              Self-consumption* and *Never Zero import* are both on. The expected price is shown under the plan, also
+              when this setting is off.
           - type: heading
             visibility:
               # Dashboard level Advanced and up (user 2026-12-09)
@@ -5565,7 +5627,7 @@ views:
               {%- set plan = state_attr(E, 'plan') or [] -%}
               {%- set sm = state_attr(E, 'summary') -%}
               {%- if sm is mapping %}
-              <small>**Assumed:** usable {{ sm.usable }} kWh · charge {{ sm.charge_kw }} kW · discharge {{ sm.discharge_kw }} kW · efficiency {{ sm.efficiency }} % · house {{ ('per hour from ' ~ sm.house_profile_days ~ ' days') if sm.get('house_profile_days', 0) | int(0) > 0 else (sm.house_w ~ ' W') }} · reserve {{ sm.reserve }} kWh · wear €{{ sm.wear }}/kWh · energy left at the end valued at €{{ sm.end_value }}/kWh{{ (' (next night expected at €' ~ sm.end_night ~ ')') if sm.get('end_night') is not none else (' (lowest buy price of the last 12 h, €' ~ sm.end_buy ~ ', × efficiency)') if sm.get('end_buy') is not none }}
+              <small>**Assumed:** usable {{ sm.usable }} kWh · charge {{ sm.charge_kw }} kW · discharge {{ sm.discharge_kw }} kW · efficiency {{ sm.efficiency }} % · house {{ ('per hour from ' ~ sm.house_profile_days ~ ' days') if sm.get('house_profile_days', 0) | int(0) > 0 else (sm.house_w ~ ' W') }} · reserve {{ sm.reserve }} kWh · wear €{{ sm.wear }}/kWh · energy left at the end valued at €{{ sm.end_value }}/kWh{{ (' on average (next night expected at €' ~ sm.end_night ~ '; per kWh delivered €' ~ sm.get('end_first') ~ ' for the first, €' ~ sm.get('end_last') ~ ' for the last)') if sm.get('end_night') is not none else (' (lowest buy price of the last 12 h, €' ~ sm.end_buy ~ ', × efficiency)') if sm.get('end_buy') is not none }}
 
               {%- macro res(v) -%}{{ ('you earn €%.2f' | format(-v)) if v < 0 else ('you pay €%.2f' | format(v)) }}{%- endmacro %}
               **Expected until {{ sm.until | timestamp_custom('%a %H:%M') }}** <font color=grey>(all electricity: house, batteries, sun, and what is left in the batteries at the end)</font>: with the plan {{ res(sm.plan_cost) }} · with Self-consumption only {{ res(sm.sc_cost) }} → the plan is **€{{ '%.2f' | format(sm.gain | abs) }} {{ 'better' if sm.gain >= 0 else 'worse' }}**</small>

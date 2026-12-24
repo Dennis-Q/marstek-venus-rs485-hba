@@ -130,8 +130,9 @@ input_boolean:
   hba_strategy_planned_skip_zero_import:
     name: "Planned: never Zero import"
     icon: mdi:home-off-outline
-  # On: energy left when the known prices end is valued at the expected price of the night after
-  # (0.92 x the 23:00 price, October-March). See "Predicted next night" in hba_strategy_planned.yaml.
+  # On: energy left when the known prices end is valued by the dearest hours of the day after (assumed equal to the
+  # last known day), at most the expected price of the night before it (0.92 x the 23:00 price,
+  # October-March). See "Predicted next night" in hba_strategy_planned.yaml.
   hba_strategy_planned_predict_night:
     name: "Planned: predict the next night's price"
     icon: mdi:crystal-ball
