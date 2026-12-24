@@ -35,7 +35,17 @@ to car offered, cold cells with prediction, with and without car), inputs re-set
 batteries overwrite test states on their poll); old vs new identical within 1e-9 in plan and summary.
 Dev: 0.35 -> 0.15-0.21 s without the prediction, 0.46 -> 0.33-0.36 s with it.
 
-## Price outlook — dropped 2026-12-19 (do not rebuild without new evidence)
+## Predict the next night's price (2026-12-24)
+
+- `input_boolean.hba_strategy_planned_predict_night`: end value = 0.92 x the 23:00 price / eta x ed, October-March, only
+  when higher than the lowest buy price of the last 12 h, only when the horizon ends with 23:00. No margin (a 0.02
+  margin lowered the gain in all four simulated cases). No package, no nightly job, no fitted factor.
+- New evidence against the 12-19 decision below: EUR 1.6-2.8 a winter (charge power 7.2 / 2.5 kW), 3.1-5.9 with sell
+  0.14 below buy (2027); the +0.23 of 12-19 did not count energy left at the end or that wear is left out for the house.
+- Never Self-consumption + Never Zero import = `no_house`: house use covered by a Sell / Car hour counts at the
+  sell price (hs), else the plan sells just above the house use to get around the switches.
+
+## Price outlook — dropped 2026-12-19 (the package; the rule is back in small form, see above)
 
 - Was: `hba_price_outlook.yaml` (dev only 12-13 .. 12-19), a guess of the value of energy left after the known prices
   (first the same weekday of the last 4 weeks, then factor ~0.92 x the last hour's price) for Planned's end value.

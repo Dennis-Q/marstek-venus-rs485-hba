@@ -551,7 +551,7 @@ views:
                 entity: binary_sensor.hba_plan_out_of_date
                 state: "on"
             content: >
-              <ha-alert alert-type="error">Plan out of date — no new plan since {{ as_timestamp(state_attr('sensor.hba_planned_strategy', 'plan_made'), 0) | timestamp_custom('%a %H:%M') }}. HBA runs Self-consumption until a plan is made again. Usually an error in the plan calculation: check the Home Assistant log, or press refresh in the Planned view.</ha-alert>
+              <ha-alert alert-type="error">Plan out of date — no new plan since {{ as_timestamp(state_attr('sensor.hba_planned_strategy', 'plan_made'), 0) | timestamp_custom('%a %H:%M') }}. HBA runs {{ 'Charge PV' if is_state('input_boolean.hba_strategy_planned_skip_self_consumption', 'on') else 'Self-consumption' }} until a plan is made again. Usually an error in the plan calculation: check the Home Assistant log, or press refresh in the Planned view.</ha-alert>
           - type: markdown
             grid_options:
               columns: full
@@ -3247,6 +3247,8 @@ views:
                 name: Sell price deduction
               - entity: input_number.hba_strategy_planned_min_sell_profit
                 name: Minimum advantage of selling (over keeping)
+              - entity: input_boolean.hba_strategy_planned_predict_night
+                name: Predict the next night's price (winter)
           - type: markdown
             text_only: true
             visibility:
@@ -3282,7 +3284,10 @@ views:
               the house until the next recharge, or a later sale) by at least this much per kWh — the
               number to compare with is **Better by per kWh** in Insights, not the profit in the plan table
               (that one is against what the energy cost). E.g. €0.03 turns close calls into Self-consumption
-              / Zero import. 0 = purely financial._</font>
+              / Zero import. 0 = purely financial. **Predict the next night's price:** the plan only knows
+              prices up to midnight (today's, or tomorrow's from about 13:00). On = it expects the night after
+              to cost about 0.92 × the last known 23:00 price, and keeps energy when that is worth more than
+              using it now. October to March only; made for an all-in hourly price._</font>
           - type: heading
             visibility:
               # Dashboard level Advanced and up (user 2026-12-09)
@@ -3501,6 +3506,8 @@ views:
                 name: Never charge from the grid
               - entity: input_boolean.hba_strategy_planned_skip_sell
                 name: Never sell
+              - entity: input_boolean.hba_strategy_planned_skip_self_consumption
+                name: Never Self-consumption
               - entity: input_boolean.hba_strategy_planned_skip_zero_import
                 name: Never Zero import
               - entity: input_number.hba_strategy_planned_replan_drift
@@ -3533,7 +3540,9 @@ views:
                 state_not: Basic
             text_only: true
             content: >-
-              <font color=grey>_Self-consumption, Charge PV and Full stop are always allowed.
+              <font color=grey>_Charge PV and Full stop are always allowed. Self-consumption and Zero import both
+              use the battery for the house: with only one of them switched off, the plan can still use the other.
+              Both off = the battery is not used for the house, and a Sell must pay for itself.
               The plan is redone at every new slot, when new prices or a new solar forecast
               arrive, when a setting changes, and when the stored energy is further off the
               plan than set above (checked every 5 minutes)._</font>
@@ -5520,7 +5529,7 @@ views:
               {%- set plan = state_attr(E, 'plan') or [] -%}
               {%- set sm = state_attr(E, 'summary') -%}
               {%- if sm is mapping %}
-              <small>**Assumed:** usable {{ sm.usable }} kWh · charge {{ sm.charge_kw }} kW · discharge {{ sm.discharge_kw }} kW · efficiency {{ sm.efficiency }} % · house {{ ('per hour from ' ~ sm.house_profile_days ~ ' days') if sm.get('house_profile_days', 0) | int(0) > 0 else (sm.house_w ~ ' W') }} · reserve {{ sm.reserve }} kWh · wear €{{ sm.wear }}/kWh · energy left at the end valued at €{{ sm.end_value }}/kWh{{ (' (lowest buy price of the last 12 h, €' ~ sm.end_buy ~ ', × efficiency)') if sm.get('end_buy') is not none }}
+              <small>**Assumed:** usable {{ sm.usable }} kWh · charge {{ sm.charge_kw }} kW · discharge {{ sm.discharge_kw }} kW · efficiency {{ sm.efficiency }} % · house {{ ('per hour from ' ~ sm.house_profile_days ~ ' days') if sm.get('house_profile_days', 0) | int(0) > 0 else (sm.house_w ~ ' W') }} · reserve {{ sm.reserve }} kWh · wear €{{ sm.wear }}/kWh · energy left at the end valued at €{{ sm.end_value }}/kWh{{ (' (next night expected at €' ~ sm.end_night ~ ')') if sm.get('end_night') is not none else (' (lowest buy price of the last 12 h, €' ~ sm.end_buy ~ ', × efficiency)') if sm.get('end_buy') is not none }}
 
               {%- macro res(v) -%}{{ ('you earn €%.2f' | format(-v)) if v < 0 else ('you pay €%.2f' | format(v)) }}{%- endmacro %}
               **Expected until {{ sm.until | timestamp_custom('%a %H:%M') }}** <font color=grey>(all electricity: house, batteries, sun, and what is left in the batteries at the end)</font>: with the plan {{ res(sm.plan_cost) }} · with Self-consumption only {{ res(sm.sc_cost) }} → the plan is **€{{ '%.2f' | format(sm.gain | abs) }} {{ 'better' if sm.gain >= 0 else 'worse' }}**</small>

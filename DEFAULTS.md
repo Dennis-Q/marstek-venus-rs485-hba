@@ -287,7 +287,8 @@ Every minimum is also the default, so a new install plans sensibly before *Apply
 | `input_datetime.hba_strategy_planned_car_latest_plugin` | 18:00 (unset counts as 18:00) |
 | `input_text.hba_strategy_planned_sell_price_entity_id` | empty = sell at the buy price (net metering) |
 | `input_text.hba_strategy_planned_battery_room_temp_entity_id` | empty = off (experimental: predicted cell temperature) |
-| `input_boolean.hba_strategy_planned_skip_charge` / `_skip_sell` / `_skip_zero_import` | `off` (all strategies allowed) |
+| `input_boolean.hba_strategy_planned_skip_charge` / `_skip_sell` / `_skip_self_consumption` / `_skip_zero_import` | `off` (all strategies allowed) |
+| `input_boolean.hba_strategy_planned_predict_night` | `off` (on = value energy left at the end at the expected price of the next night, October–March) |
 | `input_boolean.hba_strategy_planned_car_solar_export` | `off` (the car only gets sun the plan would export when selling pays less than a kWh in the car is worth) |
 | `input_boolean.hba_strategy_planned_debug` | `off` (on = a recorded copy of each plan in `sensor.hba_planned_strategy_debug`) |
 | `input_text.hba_ev_charger_energy_entity_id` | empty (EV charger energy meter in kWh; lets a car hour stop at its planned kWh) |

@@ -24,7 +24,8 @@
 # charging and discharging. Stored energy never goes below the reserve. Energy left at the end
 # of the horizon is valued at the lowest buy price of its last 12 h x discharge efficiency (what
 # it will most likely save: the night after), so the plan neither empties the battery just
-# because the price data ends nor hoards it for an imagined expensive hour.
+# because the price data ends nor hoards it for an imagined expensive hour. With "predict the next
+# night's price" on (October-March): what charging in the night after is expected to cost, when that is more.
 # Backward pass: value per energy level (21 levels by default, linear interpolation between them,
 # so small hourly flows are not rounded away). Forward pass: from the real stored energy, the best
 # strategy per slot -> sensor.hba_planned_strategy attribute 'plan'. Measured 0.13 s for 48
@@ -108,6 +109,8 @@
 #              start of slot t). slope = what a stored kWh is worth there.
 #   wear   wear cost per kWh discharged     msp    minimum profit per kWh sold (not a real cost)
 #   endv   value of a kWh left at the end   eps, tie   tiny tie-breakers between equal options
+#   end_p  predicted cheapest price of the night after the known prices (none = off / not higher)
+#   hs     no house strategy allowed (no_house): buy - sell price, taken off house use a Sell covers
 #   late, pen   waiting cost of grid charging per kWh per hour / in this slot (not a real cost)
 #   cw     wear on what the battery gives the house (Self-consumption / Zero import), left out of
 #          the choice (not out of the plan's cost)
@@ -505,7 +508,9 @@ template:
           - input_number.hba_strategy_solar_aware_house_load
           - input_boolean.hba_strategy_planned_skip_charge
           - input_boolean.hba_strategy_planned_skip_sell
+          - input_boolean.hba_strategy_planned_skip_self_consumption
           - input_boolean.hba_strategy_planned_skip_zero_import
+          - input_boolean.hba_strategy_planned_predict_night
           # A new plan at once, so the debug copy starts with one
           - input_boolean.hba_strategy_planned_debug
           - input_boolean.hba_strategy_planned_car
@@ -1149,11 +1154,18 @@ template:
                   for a missing profile or a missing hour -#}
               {%- set prof = state_attr('sensor.hba_house_load_profile', 'profile') -%}
               {%- set prof = prof if prof is sequence and prof is not string and prof | length == 24 else [] -%}
-              {%- set acts = ['Self-consumption', 'Charge PV', 'Full stop']
+              {%- set acts = ['Charge PV', 'Full stop']
+                             + ([] if is_state('input_boolean.hba_strategy_planned_skip_self_consumption', 'on')
+                                 else ['Self-consumption'])
                              + ([] if is_state('input_boolean.hba_strategy_planned_skip_zero_import', 'on')
                                  else ['Zero import'])
                              + ([] if is_state('input_boolean.hba_strategy_planned_skip_charge', 'on') else ['Charge'])
                              + ([] if is_state('input_boolean.hba_strategy_planned_skip_sell', 'on') else ['Sell']) -%}
+              {#- Both house strategies off: the battery is not used for the house. A Sell (or Car) hour covers the
+                  house first, so what it gives the house then counts at the sell price, not at the buy price
+                  (hs, per slot below). Without it the plan got around the switches with a Sell just above the house
+                  use (season simulation 2026-12-24). In the choice only, not in the plan's cost. -#}
+              {%- set no_house = 'Self-consumption' not in acts and 'Zero import' not in acts -%}
               {#- Tiny tie-breakers: with equal cost prefer the simpler strategy. eps prefers Charge PV
                   (holding while storing the sun), eps_dark prefers Full stop (no sun, or the sun is
                   worth more exported); the forward pass picks per slot, see 'worth' below. -#}
@@ -1692,7 +1704,21 @@ template:
                       arrive and the horizon moves on. -#}
                   {%- set last_ts = (slots | last).ts -%}
                   {%- set end_b = slots | selectattr('ts', 'ge', last_ts - 12 * 3600) | map(attribute='b') | min -%}
-                  {%- set endv = end_b * ed -%}
+                  {#- Predicted next night (setting, October-March): its cheapest hour costs about 0.92 x the
+                      price of 23:00 before it (prod prices, 179 winter nights: error 1.4 ct; "more than 2 ct
+                      dearer than tonight" was right 36 of 37 times). A kWh kept saves charging it then, so it is
+                      worth that price / round-trip efficiency. Only ever higher than the value above. Why: prod
+                      2026-12-24 planned to use 4.5 kWh for the house at 0.256-0.281 after a night at 0.143, with
+                      0.29 at 23:00. Back in this small form after hba_price_outlook.yaml was dropped on 12-19
+                      (user 2026-12-24): about EUR 1.5-3 a winter, about double without net metering. Summer:
+                      the sun fills the battery, so not then. -#}
+                  {%- set p23 = slots | selectattr('ts', 'ge', last_ts + step - 3600) | map(attribute='b') | list -%}
+                  {%- set end_p = 0.92 * (p23 | sum) / (p23 | length)
+                      if is_state('input_boolean.hba_strategy_planned_predict_night', 'on')
+                         and last_ts | timestamp_custom('%H') == '23'
+                         and last_ts | timestamp_custom('%m') | int in [10, 11, 12, 1, 2, 3] else none -%}
+                  {%- set end_p = end_p if end_p is not none and end_p / eta > end_b else none -%}
+                  {%- set endv = (end_p / eta if end_p is not none else end_b) * ed -%}
                   {#- ── Backward pass: value of each energy level per slot ── -#}
                   {%- set ns = namespace(V=[], Vs=[]) -%}
                   {%- for k in range(K) -%}
@@ -1715,10 +1741,11 @@ template:
                     {%- set pen = late * ([sl.ts - now_ts, 0] | max) / 3600 -%}
                     {#- No sun to store (u = 0): Charge PV costs the same as Full stop and Self-consumption the same
                         as Zero import, apart from the tie-breaker. Only the lowest cost counts here, so the twin
-                        with the higher tie-breaker is left out (the forward pass still weighs all of them). -#}
+                        with the higher tie-breaker is left out (the forward pass still weighs all of them).
+                        Zero import stays when Self-consumption is switched off. -#}
                     {%- set acts_t = acts + (['Car'] if 'bc' in sl else []) -%}
                     {%- set acts_t = acts_t if u > 0
-                        else acts_t | reject('eq', 'Zero import')
+                        else acts_t | reject('eq', 'Zero import' if 'Self-consumption' in acts else '')
                           | reject('eq', 'Full stop' if ep['Charge PV'] < ep['Full stop'] else 'Charge PV') | list -%}
                     {#- Partial Charge / Sell targets (j = a level in between): the cost is a straight line in j
                         plus the value table at j, so per slot one list per direction (wl.c, wl.s) and the best
@@ -1737,6 +1764,7 @@ template:
                       {%- set wl.s = wl.s + [ns.V[k] + k * dE * ed * (sl.s - wear - msp)] -%}
                     {%- endfor -%}
                     {%- set cs_u = (([u, cs_k] | min) * cg if u >= ck else 0) -%}
+                    {%- set hs = ([sl.b - sl.s, 0] | max) if no_house else 0 -%}
                     {%- set pch = sl.pc * sl.h -%}
                     {%- set pdh = sl.pd * sl.h -%}
                     {%- set nv = namespace(V=[]) -%}
@@ -1788,6 +1816,7 @@ template:
                                 wear per kWh discharged
                                 minus that wear on what goes to the house (cw, see wear)
                                 minimum sell profit on what the batteries export
+                                house use covered by a Sell / Car hour at the sell price (hs, see no_house)
                                 waiting cost of grid charging (pen, see late)
                                 tie-breaker
                                 the value table at E2 = the cost of all later slots from there -#}
@@ -1798,6 +1827,7 @@ template:
                               + wear * dis
                               - cw
                               + msp * ([dis - d - bk, 0] | max)
+                              + (hs * ([dis, [d - u, 0] | max] | min) if a in ['Sell', 'Car'] else 0)
                               + pen * ([ch - u, 0] | max)
                               + ep[a]
                               + ns.V[i] * (1 - f) + ns.V[i + 1] * f -%}
@@ -1821,6 +1851,7 @@ template:
                           {%- endif -%}
                         {%- elif js and a == 'Sell' -%}
                           {%- set v = -(E * ed + u - d) * sl.s - cs_u + wear * E * ed + msp * (E * ed - d) + ep[a]
+                              + hs * ([d - u, 0] | max)
                               + (wl.s[js[0]:js[-1] + 1] | min) -%}
                           {%- if v < best.v -%}
                             {%- set best.v = v -%}
@@ -1850,6 +1881,7 @@ template:
                     {%- set u = sl.u -%}
                     {%- set E = fw.E -%}
                     {%- set kE = [[(E / dE) | round(0) | int, 0] | max, K - 1] | min -%}
+                    {%- set hs = ([sl.b - sl.s, 0] | max) if no_house else 0 -%}
                     {%- set hk = sl.pk ~ '@' ~ (sl.h if t == 0 else step / 3600) -%}
                     {%- set cc = [sl.pc * sl.h, reach.c[hk][kE]] | min -%}
                     {%- set cd = [sl.pd * sl.h, reach.d[hk][kE]] | min -%}
@@ -1923,7 +1955,7 @@ template:
                         {%- set cw = wear * ([dis, d] | min) if a in ['Self-consumption', 'Zero import'] else 0 -%}
                         {%- set to_car = ([sx, cs_k] | min) if sx >= ck else 0 -%}
                         {#- imm = the cost in this slot alone (the same terms as in the backward pass); v takes off
-                            the wear on the house cover (cw) and adds the minimum sell profit, the waiting cost,
+                            the wear on the house cover (cw) and adds the minimum sell profit, hs, the waiting cost,
                             the tie-breaker and the value table at E2 -#}
                         {%- set imm = ([net, 0] | max) * sl.b
                             - ([-net, 0] | max) * sl.s
@@ -1933,6 +1965,7 @@ template:
                         {%- set v = imm
                             - cw
                             + msp * ([dis - d - bk, 0] | max)
+                            + (hs * ([dis, [d - u, 0] | max] | min) if a in ['Sell', 'Car'] else 0)
                             + pen * ([ch - u, 0] | max)
                             + tie[a]
                             + V[i] * (1 - f) + V[i + 1] * f -%}
@@ -1975,8 +2008,12 @@ template:
                         of Charge PV. Costs nothing when the sun does cover the house (user 2026-11-05:
                         08:00 at 0.486 Full stop while the battery fills up from the midday sun anyway).
                         A car hour: never discharging (cover off), Charge PV only with sun the car leaves
-                        (u is already net of the car), else Full stop. -#}
-                    {%- set holds = ['Self-consumption', 'Charge PV', 'Full stop', 'Zero import'] -%}
+                        (u is already net of the car), else Full stop.
+                        A strategy that is switched off is never named: Charge PV instead of Self-consumption
+                        (na_sc), Full stop instead of Zero import (na_zi). -#}
+                    {%- set holds = acts | reject('in', ['Charge', 'Sell']) | list -%}
+                    {%- set na_sc = 'Self-consumption' if 'Self-consumption' in acts else 'Charge PV' -%}
+                    {%- set na_zi = 'Zero import' if 'Zero import' in acts else 'Full stop' -%}
                     {%- set car_h = 'ev' in sl -%}
                     {%- set cover = sl.up and av > 0.05 and slope / ed + wear < sl.b and not car_h -%}
                     {%- set store = store and (u > 0.05 or not car_h) -%}
@@ -1985,8 +2022,8 @@ template:
                           | selectattr('ts', 'eq', sl.ts) | first | default(none)
                           if t == 0 else none -%}
                       {%- set na = pr.a if pr is mapping and pr.a in holds
-                                   else ((('Self-consumption' if cover else 'Charge PV') if store
-                                       else ('Zero import' if cover else 'Full stop'))) -%}
+                                   else (((na_sc if cover else 'Charge PV') if store
+                                       else (na_zi if cover else 'Full stop'))) -%}
                       {%- if na != best.a -%}
                         {%- if best.alt == na -%}
                           {%- set best.alt = best.a -%}
@@ -2048,8 +2085,8 @@ template:
                         {%- endfor -%}
                         {%- set cover1 = sl.up and av1 > 0.05 and slope / ed + wear < sl.b and not car_h -%}
                         {%- set then_a = th.a if th.dis >= 0.01 or th.ch >= 0.01
-                            else ((('Self-consumption' if cover1 else 'Charge PV') if store
-                                   else ('Zero import' if cover1 else 'Full stop'))) -%}
+                            else (((na_sc if cover1 else 'Charge PV') if store
+                                   else (na_zi if cover1 else 'Full stop'))) -%}
                       {%- endif -%}
                     {%- endif -%}
                     {#- Battery to car: what the kWh it gives cost out of the batteries, and the grid energy
@@ -2241,6 +2278,7 @@ template:
                                             if prof | length == 24 else 0,
                       'reserve': rmin | round(1), 'margin': (margin * 100) | round(0) | int, 'wear': wear,
                       'end_value': endv | round(3), 'end_buy': end_b | round(3),
+                      'end_night': end_p | round(3) if end_p is not none else none,
                       'plan_cost': plan_total | round(2), 'sc_cost': sc_total | round(2),
                       'gain': (sc_total - plan_total) | round(2),
                       'until': (slots | last).ts + step,
@@ -2622,10 +2660,11 @@ script:
   # ── Planned dispatch ──────────────────────────────────────────────────────────
   # Runs the running slot's strategy from sensor.hba_planned_strategy. Charge / Sell run to
   # the planned end-of-slot energy (attribute target_energy), then the plan of the rest of the slot.
-  # Without a plan: Self-consumption. The same when the plan is out of date: the plan sensor
-  # keeps its last state when a new plan cannot be made (an error in the calculation), and
-  # that state would otherwise run on -- a Zero import or Full stop hour without end. Every
-  # new slot makes a plan, so a plan whose slot ended more than 5 minutes ago is out of date.
+  # Without a plan: Self-consumption, or Charge PV with "never Self-consumption" on. The same when
+  # the plan is out of date: the plan sensor keeps its last state when a new plan cannot be made (an
+  # error in the calculation), and that state would otherwise run on -- a Zero import or Full stop
+  # hour without end. Every new slot makes a plan, so a plan whose slot ended more than 5 minutes
+  # ago is out of date.
   hba_strategy_planned:
     alias: "HBA: Strategy - Planned"
     sequence:
@@ -2799,6 +2838,7 @@ script:
           # draw (yet), the car has the row's kWh (sensor.hba_ev_hour_energy, done), or the row's
           # target is reached (done, below). Not done: the batteries cover the house only (Zero
           # import), nothing exported.
+          # With both house strategies switched off the batteries do nothing meanwhile (Full stop).
           # Once done, "not done" again only 0.3 kWh above the target, as for Charge / Sell and as
           # binary_sensor.hba_battery_assist_active does: the stored energy hovers around the target
           # and each flip would switch the EV project in and out of battery mode.
@@ -2806,12 +2846,23 @@ script:
               {{ act == 'Car' and target >= 0
                  and avail > target + (0.3 if flow.startswith('Planned → Car done') else 0.05) }}
             sequence:
-              - action: script.hba_strategy_zero_import
-                data:
-                  flow_prefix: >-
+              - variables:
+                  car_prefix: >-
                     {{ 'Planned → Car (car has its kWh) →'
                        if state_attr('sensor.hba_ev_hour_energy', 'done') == true
                        else 'Planned → Car (car not charging) →' }}
+              - if: >-
+                  {{ is_state('input_boolean.hba_strategy_planned_skip_self_consumption', 'on')
+                     and is_state('input_boolean.hba_strategy_planned_skip_zero_import', 'on') }}
+                then:
+                  - action: input_text.set_value
+                    target: { entity_id: input_text.hba_strategy_active_flow }
+                    data: { value: "{{ car_prefix }} Full stop" }
+                  - action: script.hba_strategy_full_stop
+                    data: { skip_label: true }
+                else:
+                  - action: script.hba_strategy_zero_import
+                    data: { flow_prefix: "{{ car_prefix }}" }
           # Charge / Sell / Car done before the end of the slot: ask once per slot for a new plan of the
           # rest of the slot (trigger hba_planned_replan; the plan may not charge / sell again then
           # only by its values) and run what it says (user 2026-11-04: "follow what is the best step
@@ -2859,6 +2910,14 @@ script:
                     data: { value: "{{ prefix }} Full stop" }
                   - action: script.hba_strategy_full_stop
                     data: { skip_label: true }
+          # No plan (see above) while Self-consumption is switched off: keep the energy, store the sun
+          - conditions: >-
+              {{ act not in ['Self-consumption', 'Charge PV', 'Zero import', 'Full stop']
+                 and is_state('input_boolean.hba_strategy_planned_skip_self_consumption', 'on') }}
+            sequence:
+              - action: script.hba_strategy_charge_pv
+                data:
+                  flow_prefix: "Planned ({{ act }}) →"
           - conditions: "{{ act == 'Charge PV' }}"
             sequence:
               - action: script.hba_strategy_charge_pv

@@ -22,6 +22,18 @@ This document covers HBA-specific changes only.
   explanations on (off again after 30 minutes); without it you see one short sentence. Plus a *Most used* view.
   Install by hand: copy the dashboard and `packages/hba/hba_dev_dashboard.yaml` (its two helpers), register the
   dashboard as `hba-dev` and restart. `battery_assistant.yaml` is unchanged.
+- **Planned: predict the next night's price** (Prices, off by default, October to March). After a cheap night
+  the plan could use the stored energy the next morning, because it did not know yet that the day after would
+  be dearer. On = it expects the night after the known prices to cost about 0.92 × the last 23:00 price and keeps
+  the energy when that is worth more. A dearer hour today still uses or sells it.
+- **Planned: Never Self-consumption** (Strategies the plan may use, off by default), next to Never Zero import. Both
+  on = the battery is not used for the house: only Charge, Charge PV, Sell, battery to car and Full stop
+  remain, and a Sell must pay for itself. Without a valid plan HBA then runs Charge PV, not Self-consumption.
+
+### Fixed
+
+- **Planned: Never Zero import** could still show and run Zero import in an hour in which the sun was expected
+  to cover the house. Now Full stop.
 
 ### Changed
 

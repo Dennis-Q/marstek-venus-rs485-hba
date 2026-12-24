@@ -800,7 +800,7 @@ automation:
 
   # ── Planned: plan out of date ─────────────────────────────────────────────────
   # binary_sensor.hba_plan_out_of_date: no new plan for the running slot; Planned runs
-  # Self-consumption until a plan is made again.
+  # Self-consumption (Charge PV with "never Self-consumption" on) until a plan is made again.
   - id: hba_notify_plan_out_of_date
     alias: "HBA: Notify plan out of date"
     mode: single
@@ -827,7 +827,10 @@ automation:
             No new plan could be made since
             {{ as_timestamp(state_attr('sensor.hba_planned_strategy', 'plan_made'), 0)
             | timestamp_custom('%a %H:%M') }}.
-            HBA runs Self-consumption until a plan is made again. Usually an error in the plan
+            HBA runs
+            {{ 'Charge PV' if is_state('input_boolean.hba_strategy_planned_skip_self_consumption', 'on')
+            else 'Self-consumption' }}
+            until a plan is made again. Usually an error in the plan
             calculation: check the Home Assistant log, or press refresh in the Planned view.
           tag: hba_plan_out_of_date
           color: red

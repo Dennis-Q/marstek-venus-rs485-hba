@@ -560,7 +560,14 @@ charge at night → sell tomorrow morning".
   with Planned in a Charge / Sell / Car hour, the power the plan counted on.
 - Settings: wear cost per kWh (default 0; counts on Sell / Charge cycles, not against covering the house), a reserve for unexpected loads, a separate sell-price
   sensor + deduction, a minimum advantage of selling (only sell from the battery when it beats keeping
-  the energy by at least this much per kWh), and switches to leave out grid charging, Sell or Zero import.
+  the energy by at least this much per kWh), and switches to leave out grid charging, Sell, Self-consumption or
+  Zero import (the last two both on = the battery is not used for the house, and a Sell must pay for itself).
+- **Predict the next night's price** (off by default, October to March): the plan only knows prices up to
+  midnight, so after a cheap night it can use energy that is worth more the next day. With this on, energy
+  left at the end is valued at what charging the night after is expected to cost: 0.92 × the last known
+  23:00 price (measured on one install's all-in prices, average error 1.4 ct). A dearer hour today still
+  uses or sells the energy, and the plan is redone when tomorrow's prices arrive. A small gain: about
+  €1.50–3 a winter in a simulation, about double without net metering.
 - **Prices:** buy = your supplier's all-in price (market + purchase fee + energy tax + VAT). Under net
   metering (until 31-12-2026, while you import more than you export over the year) leave the sell sensor
   empty and set the deduction to the supplier's two fees (Frank Energie: about €0.018 + €0.013 = €0.031).

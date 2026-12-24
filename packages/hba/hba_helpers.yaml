@@ -123,9 +123,18 @@ input_boolean:
   hba_strategy_planned_skip_sell:
     name: "Planned: never sell"
     icon: mdi:cash-remove
+  # On together with "never Zero import": the battery is not used for the house (user 2026-12-24)
+  hba_strategy_planned_skip_self_consumption:
+    name: "Planned: never Self-consumption"
+    icon: mdi:home-battery-outline
   hba_strategy_planned_skip_zero_import:
     name: "Planned: never Zero import"
     icon: mdi:home-off-outline
+  # On: energy left when the known prices end is valued at the expected price of the night after
+  # (0.92 x the 23:00 price, October-March). See "Predicted next night" in hba_strategy_planned.yaml.
+  hba_strategy_planned_predict_night:
+    name: "Planned: predict the next night's price"
+    icon: mdi:crystal-ball
   # Keeps a recorded copy of every new plan in sensor.hba_planned_strategy_debug (off = no data)
   hba_strategy_planned_debug:
     name: "Planned: keep a copy of each plan (debug)"
