@@ -1,5 +1,5 @@
 # HBA dev dashboard helpers: dashboard level + help toggle (user 2026-12-09).
-# Used only by the preview dashboard lovelace/hba_dev.yaml (/hba-dev/); not installed by install.sh (copy by hand).
+# Used only by the preview dashboard lovelace/hba_dev.yaml (/hba-dev/); install.sh: dev branch, or already there.
 # Moves into hba_helpers.yaml when that dashboard replaces battery_assistant.yaml.
 #
 # Map:

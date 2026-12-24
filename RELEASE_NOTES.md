@@ -15,17 +15,19 @@ This document covers HBA-specific changes only.
 
 ### Added
 
-- **Preview: a new dashboard with levels and help** (`lovelace/hba_dev.yaml`, URL `/hba-dev/`; not installed by the
-  installer). A *Level* badge at the top of every view (Basic / Advanced / Pro / Debug) decides which cards show:
-  Basic keeps the everyday settings, Advanced adds the tuning, Pro the diagnostics, Debug the raw data next to the
-  feature (Planned internals, savings sensors; back to Pro after an hour). A *Help* badge switches the long
-  explanations on (off again after 30 minutes); without it you see one short sentence. Plus a *Most used* view.
-  Install by hand: copy the dashboard and `packages/hba/hba_dev_dashboard.yaml` (its two helpers), register the
-  dashboard as `hba-dev` and restart. `battery_assistant.yaml` is unchanged.
-- **Planned: predict the next night's price** (Prices, off by default, October to March). After a cheap night
-  the plan could use the stored energy the next morning, because it did not know yet that the day after would
-  be dearer. On = it expects the night after the known prices to cost about 0.92 × the last 23:00 price and keeps
-  the energy when that is worth more. A dearer hour today still uses or sells it.
+- **Preview: a new dashboard with levels and help** (`lovelace/hba_dev.yaml`, URL `/hba-dev/`; optional). A *Level*
+  badge at the top of every view (Basic / Advanced / Pro / Debug) decides which cards show: Basic keeps the everyday
+  settings, Advanced adds the tuning, Pro the diagnostics, Debug the raw data next to the feature (Planned internals,
+  savings sensors; back to Pro after an hour). A *Help* badge switches the long explanations on (off again after 30
+  minutes); without it you see one short sentence. Plus a *Most used* view. Installed with the `dev` branch only, with
+  its two settings (`packages/hba/hba_dev_dashboard.yaml`); a release updates it when it is already there; it shows
+  once registered as `hba-dev` in `configuration.yaml` (README "HBA dev dashboard"). `battery_assistant.yaml` stays
+  the main dashboard.
+- **Planned: predict the next night's price** (Prices, off by default, October to March). After a cheap night the plan
+  could use the stored energy the next morning, because it did not know yet that the day after would be dearer. On =
+  it expects the night after the known prices to cost about 0.92 × the last 23:00 price and keeps the energy when that
+  is worth more. A dearer hour today still uses or sells it. The Planned view shows the expected price under the plan,
+  compared with the night before it, also with the setting off.
 - **Planned: Never Self-consumption** (Strategies the plan may use, off by default), next to Never Zero import. Both
   on = the battery is not used for the house: only Charge, Charge PV, Sell, battery to car and Full stop
   remain, and a Sell must pay for itself. Without a valid plan HBA then runs Charge PV, not Self-consumption.

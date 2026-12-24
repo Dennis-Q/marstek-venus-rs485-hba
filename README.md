@@ -444,6 +444,22 @@ be `hba-hbc`: its links point there.)
 **Had the preview registered?** `lovelace/battery_assistant_preview.yaml` is no longer updated (the installer
 reminds you). Remove its `hba-preview:` entry and delete the file.
 
+### HBA dev dashboard
+
+`lovelace/hba_dev.yaml` is a preview of the next HBA dashboard: the same views, plus a *Level* badge (Basic /
+Advanced / Pro / Debug: which cards show), a *Help* badge for the long explanations, and a *Most used* view. The
+installer adds it (with its two settings, `packages/hba/hba_dev_dashboard.yaml`) when you install the `dev` branch;
+a release only updates it when it is already there. It only appears once registered under your existing `lovelace: dashboards:` (then restart; the URL must be `hba-dev`):
+
+```yaml
+    hba-dev:
+      mode: yaml
+      title: HBA dev
+      icon: mdi:home-battery-outline
+      show_in_sidebar: true
+      filename: lovelace/hba_dev.yaml
+```
+
 ### Why is charging limited?
 
 `sensor.hba_charge_limit_source` and `sensor.hba_discharge_limit_source` name what limits the

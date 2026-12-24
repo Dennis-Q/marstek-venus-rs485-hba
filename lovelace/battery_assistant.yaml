@@ -2684,6 +2684,42 @@ views:
               {%- endfor %}
 
               </small></small>
+          # What the night after the known prices is expected to cost (user 2026-12-24: shown nowhere but in one
+          # Insights line). Same rule as Planned's end value: 0.92 x the price of 23:00, October-March; also with
+          # the setting off, to judge it first. Empty = card hidden.
+          - type: markdown
+            content: >-
+              {%- set E = 'sensor.hba_planned_strategy' -%}
+              {%- set sm = state_attr(E, 'summary') if state_attr(E, 'summary') is mapping else {} -%}
+              {%- set plan = state_attr(E, 'plan') or [] -%}
+              {%- set rows = (state_attr(E, 'history') or []) + plan -%}
+              {%- set last = (plan | last).ts if plan | length > 0 else 0 -%}
+              {%- if last | timestamp_custom('%H') == '23'
+                  and last | timestamp_custom('%m') | int in [10, 11, 12, 1, 2, 3] -%}
+                {%- set p23 = plan | selectattr('ts', 'gt', last - 3600) | map(attribute='b') | list -%}
+                {%- set exp = 0.92 * (p23 | sum) / (p23 | length) -%}
+                {%- set worth = exp / ((state_attr(E, 'efficiency') | float(83)) / 100) -%}
+                {#- The night before it: cheapest price from 00:00 to 07:00 of the last known day -#}
+                {%- set d0 = as_timestamp(as_local(as_datetime(last)).replace(hour=0, minute=0, second=0)) -%}
+                {%- set night = rows | selectattr('ts', 'ge', d0) | selectattr('ts', 'lt', d0 + 7 * 3600)
+                    | map(attribute='b') | list -%}
+                **Night to {{ (last + 7200) | timestamp_custom('%A') }}, expected:** about **€{{ '%.3f' | format(exp) }}**
+                {%- if night | length > 0 -%}
+                  {%- set diff = (exp - (night | min)) * 100 -%}
+                  , {{ 'about the same as' if diff | abs < 0.5
+                    else ('%.1f' | format(diff | abs)) ~ (' ct dearer than' if diff > 0 else ' ct cheaper than') }}
+                  {{- ' ' }}the night to {{ last | timestamp_custom('%A') }} (cheapest hour €{{ '%.3f' | format(night | min) }})
+                {%- endif -%}
+                .<br><small><font color=grey>
+                {%- if not is_state('input_boolean.hba_strategy_planned_predict_night', 'on') -%}
+                  Not used by the plan: *Predict the next night's price* (Prices) is off.
+                {%- elif sm.get('end_night') is not none -%}
+                  Used by the plan: a kWh that is kept counts as €{{ '%.3f' | format(worth) }} (this price ÷ efficiency).
+                {%- else -%}
+                  Not used by the plan: the lowest price of the last 12 known hours already counts for more.
+                {%- endif -%}
+                {{- ' ' }}Estimate: 0.92 × the price of {{ last | timestamp_custom('%A') }} 23:00.</font></small>
+              {%- endif -%}
           - type: markdown
             text_only: true
             content: >-

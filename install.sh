@@ -234,6 +234,16 @@ done
 download "lovelace/battery_assistant_hbc.yaml" "${CONFIG_DIR}/lovelace/battery_assistant_hbc.yaml"
 ok "lovelace/battery_assistant_hbc.yaml  (HBC-based dashboard, optional)"
 
+# HBA dev dashboard with levels and help (README "HBA dev dashboard"), with the helpers it needs. Only when
+# installing the dev branch, or when it is already there: a release does not add a preview, but keeps an existing
+# copy up to date (user 2026-12-24: copied by hand it stayed behind, without the Savings graphs and new settings).
+if [ "$REF_NAME" = "dev" ] || [ -f "${CONFIG_DIR}/lovelace/hba_dev.yaml" ]; then
+    download "lovelace/hba_dev.yaml" "${CONFIG_DIR}/lovelace/hba_dev.yaml"
+    ok "lovelace/hba_dev.yaml  (HBA dev dashboard with levels, optional)"
+    download "packages/hba/hba_dev_dashboard.yaml" "${CONFIG_DIR}/packages/hba/hba_dev_dashboard.yaml"
+    ok "packages/hba/hba_dev_dashboard.yaml  (its level and help settings)"
+fi
+
 echo ""
 
 # ── HBC coexistence file ──────────────────────────────────────────────────────
